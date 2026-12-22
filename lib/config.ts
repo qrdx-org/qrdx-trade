@@ -62,8 +62,8 @@ export const NETWORKS: Record<NetworkId, NetworkConfig> = {
     nodeUrl: 'https://test.qrdx.org',
     explorerUrl: 'https://explorer.qrdx.org',
     blockTimeSec: 0.25,
-    // The market deployed 2026-10-19 went with the regenesis of 2026-10-25; none is deployed yet.
-    nftMarket: null,
+    // contracts/QRDXNFTMarket.sol, deployed at block 18,655 after the regenesis onto node 3.1.0.
+    nftMarket: '0x541738da89ae41bfb0b139bd5ac66d4306a0a40e',
   },
   local: {
     id: 'local',
