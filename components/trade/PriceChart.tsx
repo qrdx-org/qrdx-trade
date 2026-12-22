@@ -19,7 +19,7 @@ import { CandlestickChart, LineChart } from 'lucide-react'
 import { useApi } from '@/lib/hooks/useApi'
 import { useNodeTrades, useStreamLive } from '@/lib/hooks/useNodeStream'
 import { compact, priceDecimals } from '@/lib/format'
-import { extendCandles, rollCandles, type StreamTrade } from '@/lib/live-candles'
+import { extendCandles, extendTicks, isTickInterval, rollCandles, TICKS, type StreamTrade, type TickInterval } from '@/lib/live-candles'
 import type { Candle, CandleSeries } from '@/lib/types'
 import { useNet } from '@/lib/wallet/WalletContext'
 import { cn } from '@/lib/utils'
@@ -27,6 +27,10 @@ import { ChartDrawings, DrawingTools, type ChartLevel, type ChartPosition, type 
 
 const INTERVALS = ['1m', '5m', '15m', '1h', '4h', '1d'] as const
 const SECONDS: Record<(typeof INTERVALS)[number], number> = { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400 }
+/** Tick bars: a bar every N trades, placed by trade rather than by clock. */
+const TICK_INTERVALS = Object.keys(TICKS) as TickInterval[]
+type ChartInterval = (typeof INTERVALS)[number] | TickInterval
+const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour12: false })
 type Kind = 'candles' | 'area'
 const KIND_KEY = 'qrdx-trade:chart-kind'
 const UNIT_KEY = 'qrdx-trade:chart-unit'
@@ -56,6 +60,10 @@ const BUFFER = 2_000
  * (lib/live-candles.ts), and a read of the candles every minute keeps them honest. Other
  * series are read again when the market trades. The view is fitted only when the market,
  * interval or unit changes, so a reader's zoom and scroll stay put.
+ *
+ * Tick bars (10t, 50t, 100t) hold N trades each, from the node's last 1,000 on the market,
+ * and fill from the stream the same way. Several trades share a block time, so bars sit by
+ * trade (each bar's time is its first trade's seq) and the axis shows their block times.
  */
 export function PriceChart({
   basePath,
@@ -86,7 +94,9 @@ export function PriceChart({
     unit: string
   }
 }) {
-  const [interval, setInterval_] = useState<(typeof INTERVALS)[number]>('1h')
+  const [interval, setInterval_] = useState<ChartInterval>('1h')
+  const ticks = isTickInterval(interval) ? TICKS[interval] : null
+  const tickMode = ticks !== null
   const [kind, setKind] = useState<Kind>('candles')
   const [unit, setUnit] = useState<'quote' | 'usd'>('quote')
   const usd = !!quoteSymbol && unit === 'usd'
@@ -95,8 +105,9 @@ export function PriceChart({
   const path = `${basePath}/candles?interval=${interval}&limit=300${usd ? '&unit=usd' : ''}`
   const [live, setLive] = useState(false)
   // Extended by each trade: a read a minute keeps it honest. Otherwise the stream asks for reads.
-  const { data, error, refresh } = useApi<CandleSeries>(path, live && streaming ? 60_000 : streaming ? 30_000 : 5_000)
-  const seconds = SECONDS[interval]
+  // Tick bars are not read again while the stream fills them: a new read regroups the trades.
+  const { data, error, refresh } = useApi<CandleSeries>(path, live && streaming ? (ticks ? 0 : 60_000) : streaming ? 30_000 : 5_000)
+  const seconds = isTickInterval(interval) ? 0 : SECONDS[interval]
   /** What the chart shows: the last read, extended by the trades streamed since. */
   const [rows, setRows] = useState<Candle[]>([])
   const shownRows = useRef<Candle[]>([])
@@ -107,6 +118,8 @@ export function PriceChart({
   const dataRef = useRef<CandleSeries | null>(null)
   dataRef.current = data
   const painted = useRef<CandleSeries | null>(null)
+  /** The read on screen when the market, interval or unit changed: not drawn again. */
+  const stale = useRef<CandleSeries | null>(null)
   const box = useRef<HTMLDivElement>(null)
   const chart = useRef<IChartApi | null>(null)
   const candles = useRef<ISeriesApi<'Candlestick'> | null>(null)
@@ -159,7 +172,21 @@ export function PriceChart({
         horzLine: { color: cssColor('--muted-foreground', 0.5), style: LineStyle.Dashed, labelBackgroundColor: cssColor('--foreground') },
       },
       rightPriceScale: { borderColor: cssColor('--border') },
-      timeScale: { borderColor: cssColor('--border'), timeVisible: true, secondsVisible: false },
+      timeScale: {
+        borderColor: cssColor('--border'),
+        timeVisible: true,
+        secondsVisible: false,
+        // Tick bars: a bar's time is a trade seq; label it with the trade's block time.
+        ...(tickMode && { tickMarkFormatter: (t: unknown) => (rowsByTime.current.get(t as number)?.at ? clock(rowsByTime.current.get(t as number)!.at!) : '') }),
+      },
+      ...(tickMode && {
+        localization: {
+          timeFormatter: (t: unknown) => {
+            const r = rowsByTime.current.get(t as number)
+            return r?.at ? `${new Date(r.at * 1000).toLocaleDateString()} ${clock(r.at)}` : ''
+          },
+        },
+      }),
     })
     candles.current = c.addSeries(CandlestickSeries, {
       upColor: cssColor('--bid'),
@@ -196,7 +223,7 @@ export function PriceChart({
       chart.current = null
       setReady(null)
     }
-  }, [resolvedTheme, watermark])
+  }, [resolvedTheme, watermark, tickMode])
 
   useEffect(() => {
     candles.current?.applyOptions({ visible: kind === 'candles' })
@@ -238,6 +265,7 @@ export function PriceChart({
 
   // A new market, interval or unit: forget the last one's trades.
   useEffect(() => {
+    stale.current = dataRef.current
     recent.current = []
     seen.current = 0
     setLive(false)
@@ -246,12 +274,16 @@ export function PriceChart({
   // A read: the node's candles through `throughSeq`, then the trades streamed since.
   useEffect(() => {
     // The same read again (a new interval or unit, before its own read arrives) is not drawn.
-    if (!data || (data === painted.current && fitted.current)) return
+    if (!data || data === stale.current || (data === painted.current && fitted.current)) return
     painted.current = data
     lastRead.current = Date.now()
     let next = data.candles
     setLive(!!data.live)
-    if (data.live) {
+    if (data.live && data.ticks) {
+      const ext = extendTicks(next, recent.current, data.live, data.ticks, data.live.throughSeq)
+      seen.current = ext.seen
+      next = ext.rows
+    } else if (data.live && seconds) {
       const ext = extendCandles(next, recent.current, data.live, seconds, data.live.throughSeq)
       seen.current = ext.seen
       next = rollCandles(ext.rows, Math.floor(Date.now() / 1000), seconds).rows
@@ -272,8 +304,10 @@ export function PriceChart({
   useNodeTrades(network.nodeUrl, data?.live?.market ?? market, (trades) => {
     recent.current = [...recent.current, ...trades].slice(-BUFFER)
     const d = dataRef.current
-    if (d?.live) {
-      const ext = extendCandles(shownRows.current, trades, d.live, seconds, seen.current)
+    if (d?.live && (d.ticks || seconds)) {
+      const ext = d.ticks
+        ? extendTicks(shownRows.current, trades, d.live, d.ticks, seen.current)
+        : extendCandles(shownRows.current, trades, d.live, seconds, seen.current)
       seen.current = ext.seen
       if (ext.from !== null) paint(ext.rows, ext.from)
     } else if (d && Date.now() - lastRead.current > 1_000) {
@@ -285,7 +319,7 @@ export function PriceChart({
 
   // The clock: a quiet market still opens the next candle when its interval starts.
   useEffect(() => {
-    if (!live) return
+    if (!live || !seconds) return
     const id = setInterval(() => {
       const r = rollCandles(shownRows.current, Math.floor(Date.now() / 1000), seconds)
       if (r.from !== null) paint(r.rows, r.from)
@@ -309,6 +343,20 @@ export function PriceChart({
             )}
           >
             {i}
+          </button>
+        ))}
+        <span className="mx-1 h-4 w-px bg-border" />
+        {TICK_INTERVALS.map((i) => (
+          <button
+            key={i}
+            onClick={() => setInterval_(i)}
+            title={`A bar every ${TICKS[i]} trades`}
+            className={cn(
+              'rounded-md px-1.5 py-1 text-xs font-medium transition-colors',
+              i === interval ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            {TICKS[i]}T
           </button>
         ))}
         <span className="mx-1.5 h-4 w-px bg-border" />
@@ -371,9 +419,16 @@ export function PriceChart({
             chart={ready}
             series={kind === 'candles' ? candles.current : area.current}
             times={rows.map((c) => c.t)}
-            interval={SECONDS[interval]}
+            interval={
+              isTickInterval(interval)
+                ? rows.length > 1
+                  ? (rows[rows.length - 1].t - rows[0].t) / (rows.length - 1)
+                  : 1
+                : SECONDS[interval]
+            }
             last={rows.length ? Number(rows[rows.length - 1].c) : null}
-            storageKey={`${drawing.id}:${usd ? 'usd' : 'quote'}`}
+            // Tick bars are placed by trade seq, not time: their drawings are kept apart.
+            storageKey={`${drawing.id}:${usd ? 'usd' : 'quote'}${tickMode ? ':ticks' : ''}`}
             tool={tool}
             setTool={setTool}
             // Converted (USD) prices are not the market's: no order prices or alerts from them.
@@ -392,6 +447,11 @@ export function PriceChart({
                 {k.toUpperCase()} <span className={up ? 'text-bid' : 'text-ask'}>{Number(shown[k]).toFixed(dp)}</span>
               </span>
             ))}
+            {shown.n !== undefined && ticks !== null && (
+              <span>
+                T <span className="text-foreground/80">{shown.n}/{ticks}</span>
+              </span>
+            )}
             {+shown.v > 0 && (
               <span>
                 V <span className="text-foreground/80">{compact(shown.v)}</span>
@@ -399,7 +459,9 @@ export function PriceChart({
             )}
           </div>
         )}
-        {data?.kind === 'none' && <Overlay text="No price history yet: this market has no trades and no public index price." />}
+        {data?.kind === 'none' && (
+          <Overlay text={tickMode ? 'No trades on the node yet for tick bars.' : 'No price history yet: this market has no trades and no public index price.'} />
+        )}
         {error && !data && <Overlay text="Chart unavailable." />}
         {!data && !error && <Overlay text="Loading chart…" />}
       </div>

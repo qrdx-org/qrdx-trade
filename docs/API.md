@@ -192,7 +192,17 @@ there is no tape; charts and 24 h stats then come from pool history.
 
 ### `GET /api/v1/markets/{base}/{quote}/candles?interval=1h&limit=300`
 
-`interval`: `1m 5m 15m 1h 4h 1d`; `limit` up to 500.
+`interval`: `1m 5m 15m 1h 4h 1d`, or tick bars `10t 50t 100t` (a bar every N trades); `limit` up to 500.
+
+Node candles (`source: "node"`) carry `live: { market, inverted, throughSeq }`: the node's
+market key (its stream channel is `trades:<market>`), whether the URL's pair is the node's
+turned around (prices inverted, sizes from `quote_amount`), and the newest trade seq the
+candles include. Later trades on the stream extend them (lib/live-candles.ts).
+
+Tick bars come from the node's last 1,000 trades on the market and add `ticks` (trades a bar).
+Each bar's `t` is its first trade's seq, not a time (several trades share a block time),
+`at` that trade's block time and `n` the trades in it; the last bar may hold fewer than
+`ticks`. With no node trades, `kind` is `none`.
 
 ```json
 { "market": "btc/usdc", "interval": "1h", "kind": "market", "exact": true,
@@ -285,7 +295,8 @@ From the node's fill events. Liquidation fills have `"liquidation": true`.
 
 ### `GET /api/v1/perps/{base}/{quote}/candles?interval=1h`
 
-Built from fills; falls back to the reference index series like spot.
+Built from fills; falls back to the reference index series like spot. Takes the same
+`interval` values, tick bars included, and carries `live` the same way.
 
 ---
 

@@ -171,12 +171,17 @@ export interface TradesResponse {
 }
 
 export interface Candle {
+  /** The bar's start (unix seconds); for tick bars, its first trade's seq. */
   t: number
   o: string
   h: string
   l: string
   c: string
   v: string
+  /** Tick bars: the first trade's block time (unix seconds). */
+  at?: number
+  /** Tick bars: the trades in the bar. */
+  n?: number
 }
 
 export interface CandleSeries {
@@ -190,6 +195,8 @@ export interface CandleSeries {
   candles: Candle[]
   source: DataSource | null
   asOf: number
+  /** Tick bars: trades per bar (`interval` 10t, 50t, 100t). Bars are in trade order, `t` a trade seq. */
+  ticks?: number
   /** Set when these are the node's own candles, which the market's trades on the node's stream extend live. */
   live?: LiveCandles
 }

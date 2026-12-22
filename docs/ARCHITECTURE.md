@@ -183,6 +183,11 @@ Behaviour that follows from the chain:
   stablecoin quote (a fixed rate of 1). Other series (pool history, the indexer)
   are read again, at most once a second, when the market trades. The view is
   fitted only when the market, interval or unit changes.
+  Tick bars (`10t 50t 100t`) group the node's last 1,000 trades on the market N
+  to a bar, and the stream fills the last bar and opens the next the same way.
+  Bars are placed by trade (each bar's time is its first trade's seq, since
+  several trades share a block time) and the axis labels them with block times.
+  They are not read again while the stream is up: a new read would regroup them.
 - **Market orders** are limit orders with `tif: "ioc"` (perps) or swaps (spot).
   Spot market buys/sells use `SWAP` with `venue: auto` and
   `min_amount_out = quote × (1 − slippage)`, so the node routes to the better of

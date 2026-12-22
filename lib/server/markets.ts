@@ -20,6 +20,7 @@ import type {
   TradesResponse,
 } from '../types'
 import { cached } from './cache'
+import { extendTicks, isTickInterval, TICKS, type TickInterval } from '../live-candles'
 import { marketKey, nodeCandles, nodeTicker, nodeTickers, nodeTrades, orientNodeCandles, orientNodeTrade, tickerStats } from './market-data'
 import { ApiError, nowSec } from './http'
 import { IndexedTrade, pairTrades, tapeAvailable } from './indexer'
@@ -384,8 +385,57 @@ export async function spotTrades(net: Net, baseSeg: string, quoteSeg: string, li
   }
 }
 
-export async function spotCandles(net: Net, baseSeg: string, quoteSeg: string, interval: Interval, limit: number): Promise<CandleSeries> {
+/**
+ * Tick bars of `interval` (10t, 50t, 100t) from the node's last trades on `market` (it keeps
+ * 1,000 a market), live from its stream. Null when the node has none.
+ */
+async function nodeTickSeries(
+  net: Net,
+  market: string,
+  id: string,
+  inverted: boolean,
+  interval: TickInterval,
+  limit: number,
+  label: string
+): Promise<CandleSeries | null> {
+  const trades = await nodeTrades(net, market, 1000)
+  if (!trades?.length) return null
+  const per = TICKS[interval]
+  const ext = extendTicks([], trades, { market, inverted, throughSeq: 0 }, per, 0)
+  if (!ext.rows.length) return null
+  return {
+    market: id,
+    interval,
+    kind: 'market',
+    exact: true,
+    label: `${label}, ${per} a bar`,
+    candles: ext.rows.slice(-limit),
+    source: 'node',
+    asOf: nowSec(),
+    ticks: per,
+    live: { market, inverted, throughSeq: ext.seen },
+  }
+}
+
+const noTicks = (market: string, interval: string): CandleSeries => ({
+  market,
+  interval,
+  kind: 'none',
+  exact: true,
+  label: 'No trades on the node for tick bars',
+  candles: [],
+  source: null,
+  asOf: nowSec(),
+})
+
+export async function spotCandles(net: Net, baseSeg: string, quoteSeg: string, interval: Interval | TickInterval, limit: number): Promise<CandleSeries> {
   const r = await resolvePair(net, baseSeg, quoteSeg)
+  if (isTickInterval(interval)) {
+    if (!r.base.address || !r.quote.address) return noTicks(r.id, interval)
+    const { pair, token0 } = canonicalPair(r.base.address, r.quote.address)
+    const label = `${r.base.symbol}/${r.quote.symbol} · QRDX trades`
+    return (await nodeTickSeries(net, pair, r.id, isInverted(r.base.address, token0), interval, limit, label)) ?? noTicks(r.id, interval)
+  }
   let pool: { price: string; inverted: boolean } | null = null
   if (r.base.address && r.quote.address) {
     const { pair, token0 } = canonicalPair(r.base.address, r.quote.address)
@@ -592,8 +642,11 @@ export async function perpTrades(net: Net, baseSeg: string, quoteSeg: string, li
   }
 }
 
-export async function perpCandles(net: Net, baseSeg: string, quoteSeg: string, interval: Interval, limit: number): Promise<CandleSeries> {
+export async function perpCandles(net: Net, baseSeg: string, quoteSeg: string, interval: Interval | TickInterval, limit: number): Promise<CandleSeries> {
   const m = await findPerp(net, baseSeg, quoteSeg)
+  if (isTickInterval(interval)) {
+    return (await nodeTickSeries(net, m.market_id, m.market_id, false, interval, limit, `${m.market_id} · fills`)) ?? noTicks(m.market_id, interval)
+  }
   const node = await nodeCandles(net, m.market_id, interval, limit)
   if (node?.rows.length) {
     return {
@@ -656,15 +709,18 @@ export async function defaultQuote(net: Net, baseSeg: string): Promise<string> {
  * Each candle is converted at its quote candle's close (held forward where one is missing), so
  * open, high and low are approximate: `exact` is false unless the quote is a stablecoin.
  */
-export async function spotCandlesUsd(net: Net, baseSeg: string, quoteSeg: string, interval: Interval, limit: number): Promise<CandleSeries> {
+export async function spotCandlesUsd(net: Net, baseSeg: string, quoteSeg: string, interval: Interval | TickInterval, limit: number): Promise<CandleSeries> {
   const [pair, r] = await Promise.all([spotCandles(net, baseSeg, quoteSeg, interval, limit), resolvePair(net, baseSeg, quoteSeg)])
+  // Tick bars convert at the quote's price by the minute of each bar's first trade.
+  const quoteInterval: Interval = isTickInterval(interval) ? '1m' : interval
+  const when = (c: Candle) => c.at ?? c.t
   const asUsd = (label: string, exact: boolean, rate: (t: number) => string | null, fixedOne = false): CandleSeries => {
     const candles = pair.candles
       .map((c) => {
-        const k = rate(c.t)
+        const k = rate(when(c))
         if (!k) return null
         const x = (v: string) => str(mul(dec(v), dec(k)))
-        return { t: c.t, o: x(c.o), h: x(c.h), l: x(c.l), c: x(c.c), v: c.v }
+        return { ...c, o: x(c.o), h: x(c.h), l: x(c.l), c: x(c.c) }
       })
       .filter((c): c is Candle => !!c)
     // Trades extend the candles live only when the rate is a stablecoin's fixed 1.
@@ -677,13 +733,13 @@ export async function spotCandlesUsd(net: Net, baseSeg: string, quoteSeg: string
   // A series of the quote in USD, by candle time; each candle takes the latest at or before it.
   const series = async (): Promise<{ rows: Candle[]; label: string } | null> => {
     if (r.quoteAsset) {
-      const idx = await indexCandles(r.quoteAsset, interval, limit).catch(() => null)
+      const idx = await indexCandles(r.quoteAsset, quoteInterval, limit).catch(() => null)
       if (idx?.candles.length) return { rows: idx.candles, label: `${r.quote.symbol} at its ${idx.source} USD price` }
     }
     const q = await usdQuote(net, r.quote.address, r.quote.slug).catch(() => null)
     const anchor = q?.route.length ? q.route[q.route.length - 1] : null
     if (q && anchor && q.route.length === 2) {
-      const viaPair = await spotCandles(net, quoteSeg, anchor, interval, limit).catch(() => null)
+      const viaPair = await spotCandles(net, quoteSeg, anchor, quoteInterval, limit).catch(() => null)
       const anchorUsd = await usdQuote(net, null, anchor).catch(() => null)
       if (viaPair?.candles.length && anchorUsd) {
         const k = dec(anchorUsd.price)
@@ -698,9 +754,9 @@ export async function spotCandlesUsd(net: Net, baseSeg: string, quoteSeg: string
     let i = 0
     let last: string | null = null
     const at = new Map<number, string | null>()
-    for (const c of [...pair.candles].sort((a, b) => a.t - b.t)) {
-      while (i < rows.length && rows[i].t <= c.t) last = rows[i++].c
-      at.set(c.t, last ?? rows[0]?.c ?? null)
+    for (const c of [...pair.candles].sort((a, b) => when(a) - when(b))) {
+      while (i < rows.length && rows[i].t <= when(c)) last = rows[i++].c
+      at.set(when(c), last ?? rows[0]?.c ?? null)
     }
     return asUsd(s.label, false, (t) => at.get(t) ?? null)
   }

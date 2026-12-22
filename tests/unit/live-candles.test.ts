@@ -3,7 +3,7 @@
  * returned the way the node builds its own (qrdx-node exchange/market_data.py record_trade).
  */
 import { describe, expect, it } from 'vitest'
-import { extendCandles, rollCandles, type StreamTrade } from '@/lib/live-candles'
+import { extendCandles, extendTicks, rollCandles, type StreamTrade } from '@/lib/live-candles'
 import { dec } from '@/lib/decimal'
 import type { Candle, LiveCandles } from '@/lib/types'
 
@@ -90,5 +90,48 @@ describe('rollCandles', () => {
     same(r.rows[3].v, '0')
     expect(r.from).toBe(1)
     expect(rollCandles(r.rows, 799, 60).from).toBeNull()
+  })
+})
+
+describe('extendTicks', () => {
+  const trades = [trade(5, 100.5, '10', '1'), trade(3, 100.25, '12', '2'), trade(9, 100.5, '8', '1'), trade(12, 101, '11', '4'), trade(20, 101, '9', '1')]
+
+  it('groups trades in seq order, N a bar, placed by first seq with its block time', () => {
+    const r = extendTicks([], trades, LIVE, 2, 0)
+    expect(r.rows.map((x) => [x.t, x.at, x.n])).toEqual([
+      [3, 100, 2],
+      [9, 100, 2],
+      [20, 101, 1],
+    ])
+    const [a, b] = r.rows
+    same(a.o, '12')
+    same(a.h, '12')
+    same(a.l, '10')
+    same(a.c, '10')
+    same(a.v, '3')
+    same(b.h, '11')
+    same(b.c, '11')
+    expect(r.seen).toBe(20)
+    expect(r.from).toBe(0)
+  })
+
+  it('fills the last bar from the stream, then opens the next', () => {
+    const base = extendTicks([], trades, LIVE, 2, 0).rows
+    const r = extendTicks(base, [trade(20, 101, '1'), trade(21, 102, '7'), trade(22, 102, '6')], LIVE, 2, 20)
+    expect(r.rows.map((x) => [x.t, x.n])).toEqual([
+      [3, 2],
+      [9, 2],
+      [20, 2],
+      [22, 1],
+    ])
+    same(r.rows[2].l, '7')
+    expect(r.from).toBe(2)
+    expect(base[2].n).toBe(1) // the input is not changed
+  })
+
+  it('inverts on an inverted pair', () => {
+    const r = extendTicks([], [trade(1, 1, '4', '3', '12')], { ...LIVE, inverted: true }, 10, 0)
+    same(r.rows[0].c, '0.25')
+    same(r.rows[0].v, '12')
   })
 })
