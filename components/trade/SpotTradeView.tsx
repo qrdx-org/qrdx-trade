@@ -202,6 +202,7 @@ export function SpotTradeView({ base, quote }: { base: string; quote: string }) 
         <Panel className={cn('min-h-[420px] lg:min-h-0', mobileTab !== 'chart' && 'hidden lg:flex')}>
           <PriceChart
             basePath={api}
+            market={pair}
             watermark={pairLabel}
             quoteSymbol={m.quote.symbol}
             drawing={{

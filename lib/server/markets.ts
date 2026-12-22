@@ -391,20 +391,21 @@ export async function spotCandles(net: Net, baseSeg: string, quoteSeg: string, i
     const { pair, token0 } = canonicalPair(r.base.address, r.quote.address)
     const inverted = isInverted(r.base.address, token0)
     const seconds = INTERVALS[interval]
-    const nodeRows = await nodeCandles(net, pair, interval, limit)
-    if (nodeRows?.length) {
+    const node = await nodeCandles(net, pair, interval, limit)
+    if (node?.rows.length) {
       return {
         market: r.id,
         interval,
         kind: 'market',
         exact: true,
         label: `${r.base.symbol}/${r.quote.symbol} · QRDX trades`,
-        candles: orientNodeCandles(nodeRows, inverted, seconds, limit, nowSec()),
+        candles: orientNodeCandles(node.rows, inverted, seconds, limit, nowSec()),
         source: 'node',
         asOf: nowSec(),
+        ...(node.throughSeq !== null && { live: { market: pair, inverted, throughSeq: node.throughSeq } }),
       }
     }
-    const { trades } = nodeRows ? { trades: [] as IndexedTrade[] } : await pairTrades(net, pair).catch(() => ({ trades: [] as IndexedTrade[] }))
+    const { trades } = node ? { trades: [] as IndexedTrade[] } : await pairTrades(net, pair).catch(() => ({ trades: [] as IndexedTrade[] }))
     if (trades.length) {
       return {
         market: r.id,
@@ -593,20 +594,21 @@ export async function perpTrades(net: Net, baseSeg: string, quoteSeg: string, li
 
 export async function perpCandles(net: Net, baseSeg: string, quoteSeg: string, interval: Interval, limit: number): Promise<CandleSeries> {
   const m = await findPerp(net, baseSeg, quoteSeg)
-  const nodeRows = await nodeCandles(net, m.market_id, interval, limit)
-  if (nodeRows?.length) {
+  const node = await nodeCandles(net, m.market_id, interval, limit)
+  if (node?.rows.length) {
     return {
       market: m.market_id,
       interval,
       kind: 'market',
       exact: true,
       label: `${m.market_id} · fills`,
-      candles: orientNodeCandles(nodeRows, false, INTERVALS[interval], limit, nowSec()),
+      candles: orientNodeCandles(node.rows, false, INTERVALS[interval], limit, nowSec()),
       source: 'node',
       asOf: nowSec(),
+      ...(node.throughSeq !== null && { live: { market: m.market_id, inverted: false, throughSeq: node.throughSeq } }),
     }
   }
-  const fills = nodeRows ? [] : await net.node.perpTrades(m.market_id, 1000).catch(() => [])
+  const fills = node ? [] : await net.node.perpTrades(m.market_id, 1000).catch(() => [])
   if (fills.length) {
     return {
       market: m.market_id,
@@ -656,7 +658,7 @@ export async function defaultQuote(net: Net, baseSeg: string): Promise<string> {
  */
 export async function spotCandlesUsd(net: Net, baseSeg: string, quoteSeg: string, interval: Interval, limit: number): Promise<CandleSeries> {
   const [pair, r] = await Promise.all([spotCandles(net, baseSeg, quoteSeg, interval, limit), resolvePair(net, baseSeg, quoteSeg)])
-  const asUsd = (label: string, exact: boolean, rate: (t: number) => string | null): CandleSeries => {
+  const asUsd = (label: string, exact: boolean, rate: (t: number) => string | null, fixedOne = false): CandleSeries => {
     const candles = pair.candles
       .map((c) => {
         const k = rate(c.t)
@@ -665,10 +667,12 @@ export async function spotCandlesUsd(net: Net, baseSeg: string, quoteSeg: string
         return { t: c.t, o: x(c.o), h: x(c.h), l: x(c.l), c: x(c.c), v: c.v }
       })
       .filter((c): c is Candle => !!c)
-    return { ...pair, kind: pair.kind, exact: exact && pair.exact, label: `${r.base.symbol}/USD · ${label}`, candles }
+    // Trades extend the candles live only when the rate is a stablecoin's fixed 1.
+    const { live, ...rest } = pair
+    return { ...rest, ...(fixedOne && live && { live }), kind: pair.kind, exact: exact && pair.exact, label: `${r.base.symbol}/USD · ${label}`, candles }
   }
   if (pair.kind === 'none' || !pair.candles.length) return pair
-  if (r.quoteAsset?.usdStable) return asUsd(`${pair.label.replace(/^.*?·\s*/, '')}, ${r.quote.symbol} at $1`, true, () => '1')
+  if (r.quoteAsset?.usdStable) return asUsd(`${pair.label.replace(/^.*?·\s*/, '')}, ${r.quote.symbol} at $1`, true, () => '1', true)
 
   // A series of the quote in USD, by candle time; each candle takes the latest at or before it.
   const series = async (): Promise<{ rows: Candle[]; label: string } | null> => {

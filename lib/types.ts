@@ -190,6 +190,18 @@ export interface CandleSeries {
   candles: Candle[]
   source: DataSource | null
   asOf: number
+  /** Set when these are the node's own candles, which the market's trades on the node's stream extend live. */
+  live?: LiveCandles
+}
+
+/** How a page extends a candle series with the trades the node streams (lib/live-candles.ts). */
+export interface LiveCandles {
+  /** The node's market: its stream channel is `trades:<market>`. */
+  market: string
+  /** The URL's pair is the node's turned around: prices inverted, sizes are quote amounts. */
+  inverted: boolean
+  /** The candles count the market's trades up to this sequence number; later ones extend them. */
+  throughSeq: number
 }
 
 export interface MarketsResponse {

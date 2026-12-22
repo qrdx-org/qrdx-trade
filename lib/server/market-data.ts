@@ -68,10 +68,34 @@ export function orientNodeTrade(t: NodeMarketTrade, inverted: boolean): Trade {
   }
 }
 
-export async function nodeCandles(net: Net, market: string, interval: string, limit: number): Promise<NodeMarketCandle[] | null> {
-  return cached(net.key(`market-candles:${marketKey(market)}:${interval}:${limit}`), 5_000, async () =>
-    (await net.node.marketCandles(market, interval, limit))?.candles ?? []
-  ).catch(() => null)
+export interface NodeCandleRead {
+  rows: NodeMarketCandle[]
+  /** The market's last trade the rows count, so a page can extend them with later ones; null when unknown. */
+  throughSeq: number | null
+}
+
+/**
+ * The node's candles for a market, and the sequence number of the last trade in them. The
+ * market's newest trade is read before and after the candles: when they agree, no trade landed
+ * in between and the rows count exactly the trades up to it. Otherwise it reads again, and
+ * after three tries gives the rows without a sequence number.
+ */
+export async function nodeCandles(net: Net, market: string, interval: string, limit: number): Promise<NodeCandleRead | null> {
+  return cached(net.key(`market-candles:${marketKey(market)}:${interval}:${limit}`), 5_000, async () => {
+    const head = () =>
+      net.node
+        .marketTrades(market, 1)
+        .then((r) => (r?.trades ?? []).reduce((seq, t) => Math.max(seq, t.seq), 0))
+        .catch(() => null)
+    let rows: NodeMarketCandle[] = []
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const before = await head()
+      rows = (await net.node.marketCandles(market, interval, limit))?.candles ?? []
+      if (before === null) break
+      if ((await head()) === before) return { rows, throughSeq: before }
+    }
+    return { rows, throughSeq: null }
+  }).catch(() => null)
 }
 
 /**

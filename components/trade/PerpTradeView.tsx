@@ -168,6 +168,7 @@ export function PerpTradeView({ base, quote }: { base: string; quote: string }) 
         <Panel className={cn('min-h-[420px] lg:min-h-0', mobileTab !== 'chart' && 'hidden lg:flex')}>
           <PriceChart
             basePath={api}
+            market={m.id}
             watermark={`${m.symbol}-PERP`}
             drawing={{
               id: `${slot}:${m.path}`,

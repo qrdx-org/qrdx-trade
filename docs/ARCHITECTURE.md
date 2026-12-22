@@ -170,6 +170,19 @@ Behaviour that follows from the chain:
   block whether or not it changed. While the stream is down the views poll (books
   every 1.5 s); while it is up they poll only as a slow backstop. Server caches are
   sized for the same rate (books 750 ms, trades 1 s, pools and perps lists 1 s).
+- **The price chart is live per trade** (`lib/live-candles.ts`). When the candles
+  are the node's own (`market_getCandles`), the API marks them `live` with the
+  market key, the orientation and `throughSeq`, the newest trade seq they include
+  (read before and after the candles, and only given when both agree). The chart
+  then takes each trade from the `trades:<market>` frames and folds it in the way
+  the node does (bucket = block time less its remainder of the interval; an
+  inverted pair takes 1/price and the quote amount as volume), skipping seqs up to
+  `throughSeq`. Trades that arrive before a read are buffered and applied after it.
+  A one-second clock opens the next candle when a quiet interval starts, and a
+  read every minute keeps the series honest. USD candles stay live only for a
+  stablecoin quote (a fixed rate of 1). Other series (pool history, the indexer)
+  are read again, at most once a second, when the market trades. The view is
+  fitted only when the market, interval or unit changes.
 - **Market orders** are limit orders with `tif: "ioc"` (perps) or swaps (spot).
   Spot market buys/sells use `SWAP` with `venue: auto` and
   `min_amount_out = quote × (1 − slippage)`, so the node routes to the better of

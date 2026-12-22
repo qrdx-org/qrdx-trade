@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AreaSeries,
   CandlestickSeries,
@@ -17,8 +17,11 @@ import {
 import { useTheme } from 'next-themes'
 import { CandlestickChart, LineChart } from 'lucide-react'
 import { useApi } from '@/lib/hooks/useApi'
+import { useNodeTrades, useStreamLive } from '@/lib/hooks/useNodeStream'
 import { compact, priceDecimals } from '@/lib/format'
+import { extendCandles, rollCandles, type StreamTrade } from '@/lib/live-candles'
 import type { Candle, CandleSeries } from '@/lib/types'
+import { useNet } from '@/lib/wallet/WalletContext'
 import { cn } from '@/lib/utils'
 import { ChartDrawings, DrawingTools, type ChartLevel, type ChartPosition, type Tool } from '@/components/trade/ChartDrawings'
 
@@ -40,19 +43,31 @@ export function cssColor(name: string, alpha = 1): string {
   return `rgba(${f(0)},${f(8)},${f(4)},${alpha})`
 }
 
+/** Trades kept for re-applying after a read of the candles (a busy market streams a few a second). */
+const BUFFER = 2_000
+
 /**
  * Candles from `/candles`: the market's own trades or recorded pool prices when
  * it has them, otherwise the reference index from public exchanges, labelled as
  * such. Candles or an area line; hovering shows the bar's OHLC.
+ *
+ * Live: when the candles are the node's own (`live` in the response), every trade the node
+ * streams on the market moves the last candle, or opens the next, as it commits
+ * (lib/live-candles.ts), and a read of the candles every minute keeps them honest. Other
+ * series are read again when the market trades. The view is fitted only when the market,
+ * interval or unit changes, so a reader's zoom and scroll stay put.
  */
 export function PriceChart({
   basePath,
   watermark,
   className,
   quoteSymbol,
+  market,
   drawing,
 }: {
   basePath: string
+  /** The node's market (spot pair or perps id), to re-read the candles when it trades. */
+  market?: string | null
   watermark?: string
   className?: string
   /** A spot market's quote: the chart can show prices in it or in dollars. Omitted for USD markets. */
@@ -75,7 +90,23 @@ export function PriceChart({
   const [kind, setKind] = useState<Kind>('candles')
   const [unit, setUnit] = useState<'quote' | 'usd'>('quote')
   const usd = !!quoteSymbol && unit === 'usd'
-  const { data, error } = useApi<CandleSeries>(`${basePath}/candles?interval=${interval}&limit=300${usd ? '&unit=usd' : ''}`, 30_000)
+  const { network } = useNet()
+  const streaming = useStreamLive(network.nodeUrl)
+  const path = `${basePath}/candles?interval=${interval}&limit=300${usd ? '&unit=usd' : ''}`
+  const [live, setLive] = useState(false)
+  // Extended by each trade: a read a minute keeps it honest. Otherwise the stream asks for reads.
+  const { data, error, refresh } = useApi<CandleSeries>(path, live && streaming ? 60_000 : streaming ? 30_000 : 5_000)
+  const seconds = SECONDS[interval]
+  /** What the chart shows: the last read, extended by the trades streamed since. */
+  const [rows, setRows] = useState<Candle[]>([])
+  const shownRows = useRef<Candle[]>([])
+  const seen = useRef(0)
+  const recent = useRef<StreamTrade[]>([])
+  const fitted = useRef('')
+  const lastRead = useRef(0)
+  const dataRef = useRef<CandleSeries | null>(null)
+  dataRef.current = data
+  const painted = useRef<CandleSeries | null>(null)
   const box = useRef<HTMLDivElement>(null)
   const chart = useRef<IChartApi | null>(null)
   const candles = useRef<ISeriesApi<'Candlestick'> | null>(null)
@@ -158,6 +189,7 @@ export function PriceChart({
       setHover(t !== null ? rowsByTime.current.get(t) ?? null : null)
     })
     chart.current = c
+    fitted.current = ''
     setReady(c)
     return () => {
       c.remove()
@@ -171,34 +203,97 @@ export function PriceChart({
     area.current?.applyOptions({ visible: kind === 'area' })
   }, [kind, resolvedTheme, watermark])
 
-  useEffect(() => {
-    if (!candles.current || !area.current || !volume.current || !data) return
-    const rows = data.candles
-    rowsByTime.current = new Map(rows.map((r) => [r.t, r]))
-    const last = Number(rows[rows.length - 1]?.c ?? 1)
+  /** Draw `next`: from candle `from` on when only the tail changed, otherwise all of it. */
+  const paint = useCallback((next: Candle[], from: number | null) => {
+    const drawnTo = shownRows.current[shownRows.current.length - 1]?.t ?? -1
+    shownRows.current = next
+    rowsByTime.current = new Map(next.map((r) => [r.t, r]))
+    setRows(next)
+    const c = candles.current
+    const a = area.current
+    const v = volume.current
+    if (!c || !a || !v) return
+    const bar = (r: Candle) => ({ time: r.t as UTCTimestamp, open: +r.o, high: +r.h, low: +r.l, close: +r.c })
+    const line = (r: Candle) => ({ time: r.t as UTCTimestamp, value: +r.c })
+    const vol = (r: Candle) => ({ time: r.t as UTCTimestamp, value: +r.v, color: +r.c >= +r.o ? cssColor('--bid', 0.3) : cssColor('--ask', 0.3) })
+    if (from !== null && from >= next.length - 3 && from > 0) {
+      for (const r of next.slice(from)) {
+        // A candle before the last one drawn is a historical update to the series.
+        const old = r.t < drawnTo
+        c.update(bar(r), old)
+        a.update(line(r), old)
+        v.update(vol(r), old)
+      }
+      return
+    }
+    const last = Number(next[next.length - 1]?.c ?? 1)
     const dp = priceDecimals(last)
     const fmt = { type: 'price' as const, precision: dp, minMove: Math.pow(10, -dp) }
-    candles.current.applyOptions({ priceFormat: fmt })
-    area.current.applyOptions({ priceFormat: fmt })
-    candles.current.setData(rows.map((r) => ({ time: r.t as UTCTimestamp, open: +r.o, high: +r.h, low: +r.l, close: +r.c })))
-    area.current.setData(rows.map((r) => ({ time: r.t as UTCTimestamp, value: +r.c })))
-    volume.current.setData(
-      rows.map((r) => ({
-        time: r.t as UTCTimestamp,
-        value: +r.v,
-        color: +r.c >= +r.o ? cssColor('--bid', 0.3) : cssColor('--ask', 0.3),
-      }))
-    )
+    c.applyOptions({ priceFormat: fmt })
+    a.applyOptions({ priceFormat: fmt })
+    c.setData(next.map(bar))
+    a.setData(next.map(line))
+    v.setData(next.map(vol))
+  }, [])
+
+  // A new market, interval or unit: forget the last one's trades.
+  useEffect(() => {
+    recent.current = []
+    seen.current = 0
+    setLive(false)
+  }, [market, path])
+
+  // A read: the node's candles through `throughSeq`, then the trades streamed since.
+  useEffect(() => {
+    // The same read again (a new interval or unit, before its own read arrives) is not drawn.
+    if (!data || (data === painted.current && fitted.current)) return
+    painted.current = data
+    lastRead.current = Date.now()
+    let next = data.candles
+    setLive(!!data.live)
+    if (data.live) {
+      const ext = extendCandles(next, recent.current, data.live, seconds, data.live.throughSeq)
+      seen.current = ext.seen
+      next = rollCandles(ext.rows, Math.floor(Date.now() / 1000), seconds).rows
+    }
+    paint(next, null)
+    if (fitted.current === path) return
+    fitted.current = path
     // Few candles: keep a normal bar width at the right edge rather than stretching them.
     const ts = chart.current?.timeScale()
-    if (rows.length >= 60) ts?.fitContent()
+    if (next.length >= 60) ts?.fitContent()
     else {
       ts?.applyOptions({ barSpacing: 10 })
       ts?.scrollToRealTime()
     }
-  }, [data, resolvedTheme, watermark])
+  }, [data, path, seconds, paint, resolvedTheme, watermark])
 
-  const shown = hover ?? data?.candles[data.candles.length - 1] ?? null
+  // Each trade the node commits on the market, as it streams.
+  useNodeTrades(network.nodeUrl, data?.live?.market ?? market, (trades) => {
+    recent.current = [...recent.current, ...trades].slice(-BUFFER)
+    const d = dataRef.current
+    if (d?.live) {
+      const ext = extendCandles(shownRows.current, trades, d.live, seconds, seen.current)
+      seen.current = ext.seen
+      if (ext.from !== null) paint(ext.rows, ext.from)
+    } else if (d && Date.now() - lastRead.current > 1_000) {
+      // Not the node's own candles (pool history, indexer): read them again.
+      lastRead.current = Date.now()
+      refresh()
+    }
+  })
+
+  // The clock: a quiet market still opens the next candle when its interval starts.
+  useEffect(() => {
+    if (!live) return
+    const id = setInterval(() => {
+      const r = rollCandles(shownRows.current, Math.floor(Date.now() / 1000), seconds)
+      if (r.from !== null) paint(r.rows, r.from)
+    }, 1_000)
+    return () => clearInterval(id)
+  }, [live, seconds, paint])
+
+  const shown = hover ?? rows[rows.length - 1] ?? null
   const up = shown ? +shown.c >= +shown.o : true
   const dp = priceDecimals(Number(shown?.c ?? 1))
   return (
@@ -275,9 +370,9 @@ export function PriceChart({
           <ChartDrawings
             chart={ready}
             series={kind === 'candles' ? candles.current : area.current}
-            times={data.candles.map((c) => c.t)}
+            times={rows.map((c) => c.t)}
             interval={SECONDS[interval]}
-            last={data.candles.length ? Number(data.candles[data.candles.length - 1].c) : null}
+            last={rows.length ? Number(rows[rows.length - 1].c) : null}
             storageKey={`${drawing.id}:${usd ? 'usd' : 'quote'}`}
             tool={tool}
             setTool={setTool}

@@ -10,20 +10,25 @@
  * `perp_markets:<id>`, `spot_pools:<id>`, and `blocks` for every block.
  *
  * The views keep reading the API (which owns pair orientation, slugs and USD values) and
- * re-read it when their channels fire, at most every `minIntervalMs`. One WebSocket per
+ * re-read it when their channels fire, at most every `minIntervalMs`; the price chart also
+ * takes each trade from its frame (`useNodeTrades`). One WebSocket per
  * network serves the whole page; channels are reference-counted; it reconnects with
  * backoff. While it is down, the views' own polling carries on (`useStreamLive`).
  */
 
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import type { StreamTrade } from '../live-candles'
 
-type Listener = () => void
+type Listener = (frame?: Frame) => void
 
 interface Frame {
   type?: string
   channel?: string
   key?: string | null
   height?: number
+  /** `trades`: one committed trade ("trade"), or the market's latest on subscribing ("trades"). */
+  trade?: StreamTrade
+  trades?: StreamTrade[]
 }
 
 /** Market keys name a pair in either order ("a:b" = "b:a"); token addresses are lower-case. */
@@ -122,7 +127,7 @@ class NodeStream {
       }
       if (frame.type === 'ping' || frame.type === 'error' || !frame.channel) return
       if (frame.channel === 'blocks' && typeof frame.height === 'number') this.height = frame.height
-      for (const [listener, channels] of this.listeners) if (channels.some((c) => matches(c, frame))) listener()
+      for (const [listener, channels] of this.listeners) if (channels.some((c) => matches(c, frame))) listener(frame)
     }
     ws.onclose = () => {
       this.ws = null
@@ -195,6 +200,22 @@ export function useNodeStream(nodeUrl: string | null, channels: (string | null |
       if (timer) clearTimeout(timer)
     }
   }, [nodeUrl, key, minIntervalMs])
+}
+
+/**
+ * Every trade the node commits on `market` (a spot pair in either order, or a perps market id),
+ * as it commits, and the market's latest when the page is the first to subscribe. Not throttled.
+ */
+export function useNodeTrades(nodeUrl: string | null, market: string | null | undefined, onTrades: (trades: StreamTrade[]) => void) {
+  const cb = useRef(onTrades)
+  cb.current = onTrades
+  useEffect(() => {
+    if (!nodeUrl || !market) return
+    return streamFor(nodeUrl).subscribe([`trades:${market}`], (frame) => {
+      const trades = frame?.trade ? [frame.trade] : frame?.trades
+      if (trades?.length) cb.current(trades)
+    })
+  }, [nodeUrl, market])
 }
 
 /** Whether the node's stream is connected (views poll slower while it is). */
