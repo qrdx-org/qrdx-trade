@@ -80,9 +80,9 @@ export const VERIFIED_ASSETS: VerifiedAsset[] = [
     quoteRank: 100,
     color: '#2775ca',
     addresses: {
-      // "USDC" on test.qrdx.org since the regenesis onto node 3.0.0 (18 decimals; the node's
-      // token, not bridged USDC), created at block 9,837 and paired with native QRDX.
-      testnet: '0xa0ad4f35bf2d518a62ebb7e39a32a8f791703362',
+      // "USDC" on test.qrdx.org since the regenesis onto node 3.1.0 (18 decimals; the node's
+      // token, not bridged USDC), created at block 13,568 and paired with native QRDX.
+      testnet: '0xb945b8f08aa5c90d8ebfe7d13bf6bbba0a4c03b6',
     },
   },
   {

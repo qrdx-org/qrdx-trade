@@ -545,10 +545,10 @@ after every token address so QRDX pairs are quoted in QRDX, and its side settles
 in account balances (the API reads it with `eth_getBalance`). The verified `qrdx`
 asset is native QRDX on every network (`native: true` in `lib/assets.ts`) and the
 default quote for launches. Testnet USDC is
-`0xa0ad4f35bf2d518a62ebb7e39a32a8f791703362` (18 decimals), pinned in
+`0xb945b8f08aa5c90d8ebfe7d13bf6bbba0a4c03b6` (18 decimals), pinned in
 `lib/assets.ts`; USD prices route through its pools. (Each testnet genesis mints
 a new USDC: the address changes with every reset, most recently with the
-node 3.0.0 genesis of 2026-11.)
+node 3.1.0 genesis of 2026-12.)
 
 **Perps collateral** is whatever the node settles perps in (`collateral_token`:
 native QRDX, a token, or none). Margin counts only what is deposited into the
