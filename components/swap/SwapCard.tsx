@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { ArrowDownUp, ChevronDown, ChevronRight, Search } from 'lucide-react'
+import { RiseText } from '@/components/motion'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -12,7 +13,7 @@ import { isTokenAddress } from '@/lib/assets'
 import { dec, isAmount, lessSlippage, round } from '@/lib/decimal'
 import { fixed, percent, size as fmtSize } from '@/lib/format'
 import { useApi, useDebounced } from '@/lib/hooks/useApi'
-import { useAccount } from '@/components/trade/SpotTradeView'
+import { useAccount } from '@/lib/hooks/useAccount'
 import type { ApiAsset } from '@/lib/types'
 import type { RoutedQuote } from '@/lib/server/routing'
 import { MAX_PATH_HOPS, routeOps, routePathOp } from '@/lib/routing'
@@ -35,6 +36,7 @@ export function SwapCard() {
   const [amount, setAmount] = useState('')
   const [slippage, setSlippage] = useState('0.5')
   const [picking, setPicking] = useState<'from' | 'to' | null>(null)
+  const [turns, setTurns] = useState(0)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
@@ -70,7 +72,7 @@ export function SwapCard() {
       return dec(amount) <= dec(balance(fromAsset)) ? `The network keeps ${costs.feeReserveQrdx} QRDX in the wallet for fees.` : `Not enough ${fromAsset.symbol}.`
     if (q.error) return q.error.message
     if (!q.data || debounced !== amount) return 'Getting a quote…'
-    if (!(Number(slippage) > 0 && Number(slippage) <= 50)) return 'Slippage must be between 0 and 50 %.'
+    if (!(Number(slippage) > 0 && Number(slippage) <= 50)) return 'Slippage must be between 0 and 50%.'
     return null
   })()
 
@@ -128,25 +130,36 @@ export function SwapCard() {
   }
 
   return (
-    <div className="hero-glow px-3 pb-6 pt-12">
-      <div className="mx-auto mb-6 max-w-md text-center">
-        <h1 className="text-3xl font-semibold tracking-tight">Swap</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Any two tokens on QRDX, routed to the best of the order book and the pools.</p>
+    <div className="px-4 pb-6 pt-14 sm:pt-20">
+      <div className="mx-auto mb-10 max-w-xl text-center">
+        <h1 className="text-balance text-[2.4rem] font-medium leading-[1.02] tracking-[-0.045em] sm:text-[3.4rem]">
+          <RiseText parts={[{ text: 'Swap at the' }, { text: 'best', serif: true }, { text: 'price' }]} />
+        </h1>
+        <p className="rise-in mt-4 text-pretty text-[15px] leading-relaxed text-muted-foreground" style={{ animationDelay: '220ms' }}>
+          Any two tokens on QRDX, routed to the better of the order book and the pools.
+        </p>
       </div>
-      <div className="mx-auto w-full max-w-md rounded-2xl border bg-card p-2 shadow-2xl shadow-black/5">
+      <div className="rise-in mx-auto w-full max-w-[460px] rounded-2xl border bg-card p-2" style={{ animationDelay: '300ms' }}>
         <Side label="You pay" asset={fromAsset} balance={w.trader ? balance(fromAsset) : null} onPick={() => setPicking('from')}>
-          <Input value={amount} onChange={(e) => setAmount(e.target.value.trim())} inputMode="decimal" placeholder="0" className="num h-12 border-0 bg-transparent px-0 text-right text-3xl font-medium shadow-none focus-visible:ring-0 dark:bg-transparent" />
+          <Input value={amount} onChange={(e) => setAmount(e.target.value.trim())} inputMode="decimal" placeholder="0" className="num !h-12 !border-0 !bg-transparent !px-0 text-right !text-3xl font-medium !shadow-none" />
         </Side>
         <div className="relative z-10 -my-2 flex justify-center">
-          <button onClick={() => setPair(to, from)} className="rounded-xl border-4 border-card bg-muted p-2 transition-transform hover:rotate-180 hover:bg-accent" aria-label="Flip">
-            <ArrowDownUp className="h-4 w-4" />
+          <button
+            onClick={() => {
+              setTurns((n) => n + 1)
+              setPair(to, from)
+            }}
+            className="press flex h-10 w-10 items-center justify-center rounded-full border bg-card text-muted-foreground hover:border-foreground/40 hover:text-foreground"
+            aria-label="Flip"
+          >
+            <ArrowDownUp className="h-4 w-4 transition-transform duration-700 ease-out-expo" style={{ transform: `rotate(${turns * 180}deg)` }} />
           </button>
         </div>
         <Side label="You receive (estimate)" asset={toAsset} balance={w.trader ? balance(toAsset) : null} onPick={() => setPicking('to')}>
           <div className={cn('num h-12 text-right text-3xl font-medium leading-[3rem]', q.data ? 'text-foreground' : 'text-muted-foreground')}>{q.data ? fmtSize(q.data.amountOut) : '0'}</div>
         </Side>
 
-        <div className="mx-2 mt-3 space-y-1.5 text-xs">
+        <div className="mx-3 mt-4 space-y-2 text-xs">
           <Line k="Rate" v={q.data && fromAsset && toAsset ? `1 ${toAsset.symbol} = ${fixed(q.data.executionPrice, 6)} ${fromAsset.symbol}` : '—'} />
           <Line k="Minimum received" v={minOut && toAsset ? `${fmtSize(minOut)} ${toAsset.symbol}` : '—'} />
           <Line k="Price impact" v={q.data?.priceImpact ? percent(String(Number(q.data.priceImpact) * 100), false) : q.data ? 'n/a (order book)' : '—'} />
@@ -185,13 +198,13 @@ export function SwapCard() {
           {multi && !atomic && (
             <p className="leading-snug text-muted-foreground">
               {hops.length} swaps, one approval. Each refuses to fill below its own minimum; if a later one does, you keep the {hops.slice(0, -1).map((h) => h.to.symbol).join(' / ')} the earlier ones
-              bought. Up to {slippage} % of each in-between token can be left over.
+              bought. Up to {slippage}% of each in-between token can be left over.
             </p>
           )}
           <div className="flex justify-between">
             <span className="text-muted-foreground">Max slippage</span>
             <span>
-              <input value={slippage} onChange={(e) => setSlippage(e.target.value)} className="num w-12 rounded border bg-background px-1 py-0.5 text-right" /> %
+              <input value={slippage} onChange={(e) => setSlippage(e.target.value)} className="field num h-6 w-12 px-1.5 text-right text-xs outline-none" /> %
             </span>
           </div>
 
@@ -199,15 +212,15 @@ export function SwapCard() {
 
         <div className="mx-2 mt-4">
           {!w.trader ? (
-            <ConnectButton className="h-12 w-full text-base" />
+            <ConnectButton className="h-12 w-full justify-center text-[15px]" />
           ) : (
-            <Button className="h-12 w-full text-base font-semibold" disabled={!!problem || busy || !w.rightNetwork} onClick={submit}>
+            <Button className="h-12 w-full text-[15px]" disabled={!!problem || busy || !w.rightNetwork} onClick={submit}>
               {busy ? 'Confirm in wallet…' : problem && problem !== 'Getting a quote…' ? problem : 'Swap'}
             </Button>
           )}
         </div>
         {msg && <p className={cn('mx-2 mt-2 rounded-md px-2.5 py-2 text-xs', msg.ok ? 'bg-bid/10 text-bid' : 'bg-ask/10 text-ask')}>{msg.text}</p>}
-        <p className="mx-2 mb-2 mt-3 text-[10px] leading-snug text-muted-foreground">
+        <p className="mx-3 mb-3 mt-4 text-[11px] leading-relaxed text-muted-foreground">
           Each swap goes to whichever of its pair&apos;s pools or order book pays the most, and when no direct market pays
           best, through up to two tokens in between. Every swap is refused if its output falls below its minimum. A gas fee
           of about 0.0001 QRDX is burned for each, either way.
@@ -230,13 +243,13 @@ export function SwapCard() {
 
 function Side({ label, asset, balance, onPick, children }: { label: string; asset: ApiAsset | null; balance: string | null; onPick: () => void; children: React.ReactNode }) {
   return (
-    <div className="rounded-xl bg-muted/60 p-4">
+    <div className="rounded-xl bg-foreground/[0.04] p-4 transition-colors duration-300 focus-within:bg-foreground/[0.06]">
       <div className="flex justify-between text-xs text-muted-foreground">
         <span>{label}</span>
         {balance !== null && <span className="num">Balance {fmtSize(balance)}</span>}
       </div>
       <div className="mt-1 flex items-center gap-2">
-        <button onClick={onPick} className="flex shrink-0 items-center gap-2 rounded-full border bg-card py-1 pl-1 pr-2.5 text-sm font-semibold shadow-sm transition-colors hover:bg-accent">
+        <button onClick={onPick} className="flex shrink-0 items-center gap-2 rounded-full border press bg-card py-1 pl-1 pr-2.5 text-sm font-medium hover:border-foreground/40">
           <TokenBadge asset={asset} size="md" />
           {asset?.symbol ?? 'Select'}
           <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
@@ -258,11 +271,11 @@ export function TokenPicker({ open, assets, onClose, onPick }: { open: boolean; 
         <DialogTitle className="sr-only">Select a token</DialogTitle>
         <div className="flex items-center gap-2 border-b p-3">
           <Search className="h-4 w-4 text-muted-foreground" />
-          <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Symbol, name or address" className="h-8 border-0 shadow-none focus-visible:ring-0" />
+          <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Symbol, name or address" className="!h-8 !border-0 !bg-transparent !px-0 !shadow-none" />
         </div>
         <div className="max-h-[60vh] overflow-y-auto">
           {rows.map((a) => (
-            <button key={a.segment} onClick={() => onPick(a)} disabled={!a.listed} className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-accent disabled:opacity-40">
+            <button key={a.segment} onClick={() => onPick(a)} disabled={!a.listed} className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-foreground/[0.04] disabled:opacity-40">
               <TokenBadge asset={a} size="md" />
               <span className="min-w-0">
                 <span className="block text-sm font-medium">{a.symbol}</span>

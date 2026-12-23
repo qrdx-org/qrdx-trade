@@ -4,6 +4,8 @@ import { PageFooter } from '@/components/chrome/PageFooter'
 import { StatusBar } from '@/components/chrome/StatusBar'
 import { TickerBar } from '@/components/chrome/TickerBar'
 import { AlertWatcher } from '@/components/alerts/AlertWatcher'
+import { Toaster } from '@/components/notify/toast'
+import { TxToasts } from '@/components/notify/TxToasts'
 
 /**
  * Every app page: nav and the featured ticker on top, the status bar at the
@@ -23,6 +25,8 @@ export default function TradingLayout({ children }: { children: React.ReactNode 
         </main>
         <StatusBar />
         <AlertWatcher />
+        <TxToasts />
+        <Toaster />
       </div>
     </AccountsProvider>
   )

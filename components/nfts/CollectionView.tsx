@@ -1,16 +1,15 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { ArrowLeft, ExternalLink } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
 import { ExplorerLink } from '@/components/trade/ExplorerLink'
+import { PageHeader, Segment, Stats, WRAP } from '@/components/motion'
 import { useApi } from '@/lib/hooks/useApi'
 import { resolveUri, sameAccount } from '@/lib/nft-market'
 import type { CollectionStats, NftItem, NftSale } from '@/lib/server/nfts'
 import type { NodeNftCollection } from '@/lib/server/node'
 import { useNet, useWallet } from '@/lib/wallet/WalletContext'
-import { cn } from '@/lib/utils'
 import { ItemDialog } from './ItemDialog'
 import { Empty, ItemCard, SalesTable } from './MarketHome'
 import { MintPanel } from './CreateCollection'
@@ -55,66 +54,67 @@ export function CollectionView({ address }: { address: string }) {
   const c = d.collection
   const site = resolveUri(meta?.external_url)
   return (
-    <main className="mx-auto max-w-7xl px-4 py-6">
-      <Link href="/nfts" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="h-3.5 w-3.5" /> NFT market
-      </Link>
-      <header className="mt-3 flex flex-col gap-4 sm:flex-row sm:items-start">
-        <div className="w-28 shrink-0">
-          <NftImage uri={c.uri} name={c.name} rounded="rounded-xl" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-semibold tracking-tight">
-            {meta?.name ?? c.name} <span className="text-base font-normal text-muted-foreground">{c.symbol}</span>
-          </h1>
-          {meta?.description && <p className="mt-1 max-w-3xl whitespace-pre-line text-sm text-muted-foreground">{meta.description}</p>}
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1">
-              Creator <span className="font-mono">{shortAddr(c.creator)}</span> <ExplorerLink id={c.creator} />
+    <main>
+      <PageHeader
+        back={{ href: '/nfts', label: 'NFT market' }}
+        badge={
+          <span className="block w-20 sm:w-24">
+            <NftImage uri={c.uri} name={c.name} rounded="rounded-xl" />
+          </span>
+        }
+        title={[{ text: meta?.name ?? c.name }]}
+        text={
+          <>
+            {meta?.description && <span className="block whitespace-pre-line">{meta.description}</span>}
+            <span className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+              <span className="font-mono uppercase tracking-[0.12em]">{c.symbol}</span>
+              <span className="inline-flex items-center gap-1">
+                Creator <span className="font-mono">{shortAddr(c.creator)}</span> <ExplorerLink id={c.creator} />
+              </span>
+              <span>Royalty {c.royalty_bps ? `${(c.royalty_bps / 100).toFixed(2)}%` : 'none'}</span>
+              <span>{c.mint_authority ? (c.max_supply ? `Up to ${c.max_supply.toLocaleString()} items` : 'Can mint more') : 'Supply fixed: no more can be minted'}</span>
+              <span>{c.update_authority ? 'Metadata editable by its authority' : 'Metadata frozen'}</span>
+              {c.non_transferable && <span className="text-warn">Soulbound: cannot be sold</span>}
+              {site && (
+                <a href={site} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 hover:text-foreground">
+                  Website <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+              <ExplorerLink id={c.collection} label="Explorer" />
             </span>
-            <span>Royalty {c.royalty_bps ? `${(c.royalty_bps / 100).toFixed(2)} %` : 'none'}</span>
-            <span>{c.mint_authority ? (c.max_supply ? `Up to ${c.max_supply.toLocaleString()} items` : 'Can mint more') : 'Supply fixed: no more can be minted'}</span>
-            <span>{c.update_authority ? 'Metadata editable by its authority' : 'Metadata frozen'}</span>
-            {c.non_transferable && <span className="text-warn">Soulbound: cannot be sold</span>}
-            {site && (
-              <a href={site} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 hover:text-foreground">
-                Website <ExternalLink className="h-3 w-3" />
-              </a>
-            )}
-            <ExplorerLink id={c.collection} label="Explorer" />
-          </div>
-        </div>
-      </header>
-
-      <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-5">
-        <Tile k="Floor" v={d.stats.floor ? `${Number(d.stats.floor).toLocaleString('en-US', { maximumFractionDigits: 6 })} QRDX` : '—'} />
-        <Tile k="Listed" v={`${d.stats.listed} / ${c.supply.toLocaleString()}`} />
-        <Tile k="Owners" v={d.stats.owners != null ? d.stats.owners.toLocaleString() : '—'} />
-        <Tile k="Sales" v={d.stats.sales.toLocaleString()} />
-        <Tile k="Volume" v={`${Number(d.stats.volume).toLocaleString('en-US', { maximumFractionDigits: 4 })} QRDX`} />
-      </div>
-
+          </>
+        }
+      >
+        <Stats
+          items={[
+            { label: 'Floor', value: d.stats.floor ? Number(d.stats.floor).toLocaleString('en-US', { maximumFractionDigits: 6 }) : '—', sub: 'QRDX' },
+            { label: 'Listed', value: String(d.stats.listed), sub: `of ${c.supply.toLocaleString()}` },
+            { label: 'Owners', value: d.stats.owners != null ? d.stats.owners.toLocaleString() : '—' },
+            { label: 'Sales', value: d.stats.sales.toLocaleString() },
+            { label: 'Volume', value: Number(d.stats.volume).toLocaleString('en-US', { maximumFractionDigits: 4 }), sub: 'QRDX' },
+          ]}
+        />
+      </PageHeader>
+      <div className={WRAP}>
       {canMint && (
+
         <div className="mt-5">
           <MintPanel collection={c} onMinted={data.refresh} />
         </div>
       )}
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex gap-1 rounded-md bg-muted p-0.5 text-xs">
-          {(
-            [
-              ['all', 'All'],
-              ['listed', 'Buy now'],
-              ['mine', 'Yours'],
-            ] as const
-          ).map(([k, label]) => (
-            <button key={k} onClick={() => setFilter(k)} className={cn('rounded px-3 py-1', filter === k ? 'bg-background font-medium shadow-sm' : 'text-muted-foreground')}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="h-8 rounded-md border bg-background px-2 text-xs" aria-label="Sort">
+        <Segment
+          label="Show"
+          value={filter}
+          onChange={(v) => setFilter(v as Filter)}
+          options={[
+            { value: 'all', label: 'All' },
+            { value: 'listed', label: 'Buy now' },
+            { value: 'mine', label: 'Yours' },
+          ]}
+        />
+        <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="field h-9 px-2.5 text-xs text-foreground outline-none" aria-label="Sort">
           <option value="price">Price: low to high</option>
           <option value="id">Token id</option>
           <option value="recent">Recently minted</option>
@@ -135,21 +135,13 @@ export function CollectionView({ address }: { address: string }) {
       </div>
 
       {d.sales.length > 0 && (
-        <section className="mt-8">
-          <h2 className="mb-2 text-sm font-semibold">Sales</h2>
+        <section className="mt-12">
+          <h2 className="mb-4 text-[22px] font-medium tracking-[-0.03em]">Sales</h2>
           <SalesTable sales={d.sales} names={new Map([[c.collection.toLowerCase(), c.name]])} />
         </section>
       )}
       {openId && /^\d+$/.test(openId) && <ItemDialog collection={c.collection} tokenId={openId} onClose={() => open(null)} onChanged={data.refresh} />}
+      </div>
     </main>
-  )
-}
-
-function Tile({ k, v }: { k: string; v: string }) {
-  return (
-    <div className="rounded-lg border bg-card px-3 py-2">
-      <div className="text-[11px] text-muted-foreground">{k}</div>
-      <div className="num text-sm font-semibold">{v}</div>
-    </div>
   )
 }

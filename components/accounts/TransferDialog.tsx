@@ -134,7 +134,7 @@ export function TransferDialog({ prefill, onClose }: { prefill: TransferPrefill 
                 aria-label="Amount"
                 className="num h-full min-w-0 flex-1 bg-transparent px-3 text-base outline-none"
               />
-              <button type="button" disabled={!bal} onClick={() => bal && setAmount(round(max, bal.asset.decimals ?? 18, 'down'))} className="px-2 text-xs font-semibold text-muted-foreground hover:text-foreground disabled:opacity-40">
+              <button type="button" disabled={!bal} onClick={() => bal && setAmount(round(max, bal.asset.decimals ?? 18, 'down'))} className="px-2 text-xs font-medium text-muted-foreground hover:text-foreground disabled:opacity-40">
                 MAX
               </button>
               <Select value={asset} onValueChange={setAsset} disabled={!held.length}>
@@ -160,7 +160,7 @@ export function TransferDialog({ prefill, onClose }: { prefill: TransferPrefill 
                     key={p}
                     type="button"
                     onClick={() => setAmount(p === 100 ? round(max, bal.asset.decimals ?? 18, 'down') : round(S.div(S.mul(max, String(p)), '100'), bal.asset.decimals ?? 18, 'down'))}
-                    className="rounded-md border py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    className="rounded-md border py-1 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground"
                   >
                     {p === 100 ? 'Max' : `${p}%`}
                   </button>
@@ -185,7 +185,7 @@ export function TransferDialog({ prefill, onClose }: { prefill: TransferPrefill 
             </div>
           )}
           {(twoSteps || dst?.kind === 'sub') && (
-            <div className="flex gap-2 rounded-md bg-muted/50 p-2.5 text-xs text-muted-foreground">
+            <div className="flex gap-2 rounded-lg bg-foreground/[0.04] p-3 text-xs text-muted-foreground">
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>
                 {twoSteps ? 'Sub-accounts move funds through the main account: two transfers, signed with one approval. ' : ''}

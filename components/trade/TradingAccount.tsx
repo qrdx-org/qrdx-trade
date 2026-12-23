@@ -58,21 +58,19 @@ export function TradingAccountBar() {
     }
   }
   return (
-    <div className="space-y-1.5 border-b px-3 py-2 text-[11px]">
+    <div className="space-y-2 border-b px-4 py-2.5 text-[11px]">
       <div className="flex items-center gap-2">
         <TradingAccountPicker />
         <button
           type="button"
           onClick={() => void toggle()}
           disabled={busy}
+          aria-pressed={live}
           title="Sign orders, cancels and edits in this browser with a trading key your wallet approves once (7 days). It can trade but never withdraw or transfer."
-          className={cn(
-            'ml-auto flex h-8 shrink-0 items-center gap-1 rounded-md border px-2 font-medium transition-colors disabled:opacity-50',
-            live ? 'border-bid/40 bg-bid/10 text-bid' : 'text-muted-foreground hover:text-foreground'
-          )}
+          className={cn('press ml-auto flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 font-medium disabled:opacity-60', live ? 'border-foreground bg-foreground text-background' : 'text-muted-foreground hover:border-foreground/40 hover:text-foreground', busy && 'awaiting')}
         >
-          <Zap className="h-3 w-3" />
-          {busy ? (w.oneClick ? 'Approve in wallet…' : '…') : live ? 'One-click on' : w.oneClick ? 'One-click: waiting for a block' : 'One-click trading'}
+          <Zap className={cn('h-3 w-3', live && 'fill-current')} />
+          {busy ? (w.oneClick ? 'Approve in wallet' : '…') : live ? 'One-click on' : w.oneClick ? 'Waiting for a block' : 'One-click trading'}
         </button>
       </div>
       <TradingAccountWarning />

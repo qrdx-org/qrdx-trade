@@ -1,7 +1,8 @@
 import Link from 'next/link'
-import { ShieldCheck } from 'lucide-react'
 import { Wordmark } from '@/components/chrome/Logo'
+import { WRAP } from '@/components/motion/text'
 import { PRIVACY_URL, TERMS_URL } from '@/lib/terms'
+import { cn } from '@/lib/utils'
 
 const COLUMNS: { title: string; links: { label: string; href: string }[] }[] = [
   {
@@ -10,19 +11,26 @@ const COLUMNS: { title: string; links: { label: string; href: string }[] }[] = [
       { label: 'Spot markets', href: '/trade' },
       { label: 'Perpetuals', href: '/perps' },
       { label: 'Swap', href: '/swap' },
-      { label: 'Liquidity pools', href: '/pools' },
-      { label: 'Launch a coin', href: '/launch' },
-      { label: 'Vaults', href: '/vaults' },
-      { label: 'Leaderboard', href: '/leaderboard' },
       { label: 'Portfolio', href: '/portfolio' },
+      { label: 'Leaderboard', href: '/leaderboard' },
+    ],
+  },
+  {
+    title: 'Earn and create',
+    links: [
+      { label: 'Liquidity pools', href: '/pools' },
+      { label: 'Vaults', href: '/vaults' },
+      { label: 'Stake', href: '/stake' },
+      { label: 'Launch a coin', href: '/launch' },
+      { label: 'NFTs', href: '/nfts' },
     ],
   },
   {
     title: 'Developers',
     links: [
       { label: 'API reference', href: 'https://github.com/qrdx-org/qrdx-trade/blob/main/docs/API.md' },
-      { label: 'API · mainnet', href: '/api/v1' },
-      { label: 'API · testnet', href: '/api/v1-test' },
+      { label: 'API, mainnet', href: '/api/v1' },
+      { label: 'API, testnet', href: '/api/v1-test' },
       { label: 'Source', href: 'https://github.com/qrdx-org/qrdx-trade' },
     ],
   },
@@ -35,42 +43,46 @@ const COLUMNS: { title: string; links: { label: string; href: string }[] }[] = [
       { label: 'Whitepaper', href: 'https://qrdx.org/whitepaper' },
     ],
   },
-  {
-    title: 'Community',
-    links: [
-      { label: 'GitHub', href: 'https://github.com/qrdx-org' },
-      { label: 'X', href: 'https://x.com/qrdx_org' },
-      { label: 'Telegram', href: 'https://t.me/qrdx_official' },
-    ],
-  },
 ]
+const SOCIAL = [
+  { href: 'https://x.com/qrdx_org', label: 'X' },
+  { href: 'https://t.me/qrdx_official', label: 'Telegram' },
+  { href: 'https://github.com/qrdx-org', label: 'GitHub' },
+]
+const LINK = 'text-sm text-muted-foreground transition-colors hover:text-foreground'
 
-/** Footer of the content pages (markets, pools, launch, portfolio). The terminal has the status bar instead. */
+/** Footer of the content pages (markets, pools, launch, portfolio), as qrdx.org's. The terminal has the status bar instead. */
 export function SiteFooter() {
   return (
-    <footer className="mt-16 border-t bg-card">
-      <div className="mx-auto grid max-w-6xl gap-10 px-4 py-12 md:grid-cols-[1.4fr_repeat(4,1fr)]">
-        <div className="space-y-3">
+    <footer className="relative mt-24 overflow-hidden border-t">
+      <div className={cn(WRAP, 'grid gap-12 py-16 sm:grid-cols-2 md:grid-cols-[1.5fr_repeat(4,1fr)]')}>
+        <div className="sm:col-span-2 md:col-span-1">
           <Wordmark />
-          <p className="max-w-xs text-sm leading-relaxed text-muted-foreground">
-            The exchange of the QRDX chain. Every order is signed with a post-quantum key and settled on chain.
+          <p className="mt-5 max-w-xs text-sm leading-relaxed text-muted-foreground">The exchange built into the QRDX chain. Every order is signed with a post-quantum key and settled on chain.</p>
+          <p className="mt-5 flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
+            <span className="h-px w-5 bg-signal" />
+            ML-DSA-65 · NIST FIPS 204
           </p>
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <ShieldCheck className="h-3.5 w-3.5 text-primary" /> ML-DSA-65 signatures
-          </p>
+          <div className="mt-6 flex gap-4 text-sm">
+            {SOCIAL.map((s) => (
+              <a key={s.label} href={s.href} target="_blank" rel="noopener noreferrer" className="text-muted-foreground underline decoration-foreground/20 underline-offset-4 transition-colors hover:text-foreground hover:decoration-foreground">
+                {s.label}
+              </a>
+            ))}
+          </div>
         </div>
         {COLUMNS.map((c) => (
           <div key={c.title}>
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-foreground">{c.title}</h3>
-            <ul className="mt-3 space-y-2">
+            <h3 className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">{c.title}</h3>
+            <ul className="mt-5 space-y-3">
               {c.links.map((l) => (
                 <li key={l.href}>
                   {l.href.startsWith('/') && !l.href.startsWith('/api') ? (
-                    <Link href={l.href} className="text-sm text-muted-foreground transition-colors hover:text-foreground">
+                    <Link href={l.href} className={LINK}>
                       {l.label}
                     </Link>
                   ) : (
-                    <a href={l.href} target="_blank" rel="noopener noreferrer" className="text-sm text-muted-foreground transition-colors hover:text-foreground">
+                    <a href={l.href} target="_blank" rel="noopener noreferrer" className={LINK}>
                       {l.label}
                     </a>
                   )}
@@ -80,15 +92,19 @@ export function SiteFooter() {
           </div>
         ))}
       </div>
-      <div className="border-t">
-        <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-5 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+      {/* The name, cut off by the page's edge: a sign-off, not a logo. */}
+      <div aria-hidden className={cn(WRAP, 'pointer-events-none -mb-[0.2em] select-none text-[27vw] font-semibold leading-[0.8] tracking-[-0.07em] text-foreground/[0.045] lg:text-[19rem]')}>
+        QRDX
+      </div>
+      <div className="relative border-t bg-background">
+        <div className={cn(WRAP, 'flex flex-col gap-2 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between')}>
           <span className="flex flex-wrap gap-x-4 gap-y-1">
             <span>© {new Date().getFullYear()} QRDX Foundation</span>
             <a href={TERMS_URL} target="_blank" rel="noopener noreferrer" className="hover:text-foreground">
-              Terms of Service
+              Terms
             </a>
             <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="hover:text-foreground">
-              Privacy Policy
+              Privacy
             </a>
           </span>
           <span>Markets, books and fills come from the QRDX chain. USD index prices are labelled reference data.</span>

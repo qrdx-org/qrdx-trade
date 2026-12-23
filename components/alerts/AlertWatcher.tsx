@@ -1,19 +1,14 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Bell, X } from 'lucide-react'
+import { Bell } from 'lucide-react'
+import { toast } from '@/components/notify/toast'
 import { apiGet } from '@/lib/hooks/useApi'
 import { useNodeStream } from '@/lib/hooks/useNodeStream'
 import { crossed, notify, onAlertsChange, readAlerts, writeAlerts } from '@/lib/alerts'
 import { price as fmtPrice, size as fmtSize } from '@/lib/format'
 import type { AccountResponse, MarketsResponse } from '@/lib/types'
 import { useNet, useWallet } from '@/lib/wallet/WalletContext'
-
-interface Toast {
-  id: string
-  title: string
-  body: string
-}
 
 const PRICE_EVERY_MS = 15_000
 
@@ -25,15 +20,9 @@ const PRICE_EVERY_MS = 15_000
 export function AlertWatcher() {
   const { apiBase, slot, network } = useNet()
   const w = useWallet()
-  const [toasts, setToasts] = useState<Toast[]>([])
-  const toast = (t: Omit<Toast, 'id'>) => {
-    const id = `${Date.now()}-${Math.random()}`
-    setToasts((list) => [...list.slice(-3), { ...t, id }])
-    setTimeout(() => setToasts((list) => list.filter((x) => x.id !== id)), 12_000)
-  }
   const say = (title: string, body: string, tag: string) => {
     notify(title, body, tag)
-    toast({ title, body })
+    toast({ id: tag, title, body, icon: <Bell className="h-3.5 w-3.5" />, ttl: 12_000 })
   }
 
   // ── Price alerts ──
@@ -99,21 +88,5 @@ export function AlertWatcher() {
     }
   }, [w.trader, apiBase, tick]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!toasts.length) return null
-  return (
-    <div className="pointer-events-none fixed bottom-10 right-3 z-50 flex w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-2" role="status" aria-live="polite">
-      {toasts.map((t) => (
-        <div key={t.id} className="pointer-events-auto flex items-start gap-2 rounded-lg border bg-popover p-3 text-xs shadow-xl">
-          <Bell className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <div className="min-w-0 flex-1">
-            <p className="font-semibold">{t.title}</p>
-            <p className="text-muted-foreground">{t.body}</p>
-          </div>
-          <button type="button" onClick={() => setToasts((l) => l.filter((x) => x.id !== t.id))} aria-label="Dismiss" className="text-muted-foreground hover:text-foreground">
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      ))}
-    </div>
-  )
+  return null
 }

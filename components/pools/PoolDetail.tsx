@@ -1,14 +1,14 @@
 'use client'
 
-import Link from 'next/link'
 import { useMemo, useState } from 'react'
+import { Nothing, PageHeader, Pill, Segment, Stats } from '@/components/motion'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { PairBadge } from '@/components/trade/TokenBadge'
-import { useAccount } from '@/components/trade/SpotTradeView'
+import { useAccount } from '@/lib/hooks/useAccount'
 import { ConnectButton } from '@/components/wallet/ConnectButton'
 import { dec, isAmount } from '@/lib/decimal'
-import { fixed, price as fmtPrice, size as fmtSize } from '@/lib/format'
+import { compact, fixed, price as fmtPrice, size as fmtSize } from '@/lib/format'
+import { orientPrice } from '@/lib/pairs'
 import { useNodeStream } from '@/lib/hooks/useNodeStream'
 import { useApi, useDebounced } from '@/lib/hooks/useApi'
 import type { ApiAsset, LpPosition } from '@/lib/types'
@@ -31,6 +31,7 @@ interface PoolDetailData {
   paused: boolean
   ticks: { tick: number; liquidity_net: string }[]
   twap?: { price: string | null }
+  market: { base: ApiAsset; quote: ApiAsset; path: string; inverted: boolean }
 }
 
 // qrdx-node constants.py EXCHANGE_MIN_TICK / EXCHANGE_MAX_TICK; prices are 1.0001^tick.
@@ -105,7 +106,7 @@ export function PoolDetail({ poolId }: { poolId: string }) {
     setMsg(null)
     try {
       await w.sendExchange({ op, params, label })
-      setMsg({ ok: true, text: 'Submitted. It executes when the next block includes it (~3 min).' })
+      setMsg({ ok: true, text: 'Submitted. It executes in the next block.' })
       if (op === 'ADD_LIQUIDITY') setAmount('')
     } catch (e) {
       setMsg({ ok: false, text: (e as Error).message })
@@ -114,50 +115,73 @@ export function PoolDetail({ poolId }: { poolId: string }) {
     }
   }
 
-  const ref = Number(p.price)
-  const unit = `${t1.symbol} per ${t0.symbol}`
+  // Read as the pair's market does (QRDX in USDC), whichever way round the node keeps the pool.
+  const { base, quote, inverted } = p.market
+  const show = (price: string | null | undefined) => orientPrice(price, inverted)
+  const ref = Number(show(p.price))
+  const unit = `${quote.symbol} per ${base.symbol}`
+  const [low, high] = inverted ? [1 / tickPrice(upper), 1 / tickPrice(lower)] : [tickPrice(lower), tickPrice(upper)]
 
   return (
-    <main className="mx-auto max-w-5xl px-3 py-6">
-      <Link href="/pools" className="text-xs text-muted-foreground hover:underline">
-        ← Pools
-      </Link>
-      <div className="mt-2 flex flex-wrap items-center gap-3">
-        <PairBadge base={t0} quote={t1} size="lg" />
-        <h1 className="text-2xl font-semibold">
-          {t0.symbol}/{t1.symbol}
-        </h1>
-        <span className="rounded border px-2 py-0.5 text-xs">{fixed(String(Number(p.fee_rate) * 100), 2)}% fee</span>
-        {p.paused && <span className="text-xs text-warn">paused</span>}
-      </div>
-      {[t0, t1].filter((a) => !a.verified).map((a) => (
-        <p key={a.segment} className="mt-2 text-xs text-warn">
-          {a.symbol} is unverified: {a.address}
-        </p>
-      ))}
+    <main>
+      <PageHeader
+        back={{ href: '/pools', label: 'Pools' }}
+        badge={<PairBadge base={base} quote={quote} size="lg" />}
+        title={[{ text: `${base.symbol}/${quote.symbol}` }]}
+        text={
+          <>
+            <span className="num text-foreground">{fixed(String(Number(p.fee_rate) * 100), 2)}%</span> on every swap, 70% of it to the liquidity in range.
+            {p.paused && <span className="text-warn"> This pool is paused.</span>}
+            {[t0, t1]
+              .filter((a) => !a.verified)
+              .map((a) => (
+                <span key={a.segment} className="mt-1 block text-[13px] text-warn">
+                  {a.symbol} is unverified: <span className="break-all font-mono text-xs">{a.address}</span>
+                </span>
+              ))}
+          </>
+        }
+        actions={
+          <>
+            <Pill href={`/swap?from=${quote.segment}&to=${base.segment}`} variant="outline">
+              Swap
+            </Pill>
+            <Pill href={p.market.path} arrow>
+              Open the market
+            </Pill>
+          </>
+        }
+      >
+        <Stats
+          items={[
+            { label: 'Price', value: fmtPrice(show(p.price), ref), sub: unit },
+            { label: '1h TWAP', value: p.twap?.price ? fmtPrice(show(p.twap.price), ref) : '—', sub: unit },
+            { label: 'Active liquidity', value: fixed(p.liquidity, 2), sub: 'in range now' },
+            { label: 'Volume', value: compact(p.volume[inverted ? 1 : 0]), sub: `${base.symbol}, all time` },
+          ]}
+        />
+      </PageHeader>
 
-      <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Box k={`Price (${unit})`} v={fmtPrice(p.price, ref)} />
-        <Box k="1h TWAP" v={p.twap?.price ? fmtPrice(p.twap.price, ref) : '—'} />
-        <Box k="Active liquidity" v={fixed(p.liquidity, 2)} />
-        <Box k="Volume (all time)" v={`${fmtSize(p.volume[0])} ${t0.symbol}`} />
-      </div>
-
-      <div className="mt-6 grid gap-6 md:grid-cols-[1fr_340px]">
+      <div className="mx-auto mt-10 grid w-full max-w-[1200px] grid-cols-1 gap-8 px-4 sm:px-8 lg:grid-cols-[minmax(0,1fr)_380px]">
         <section>
-          <h2 className="text-sm font-medium">Your positions</h2>
+          <h2 className="text-[22px] font-medium tracking-[-0.03em]">Your positions</h2>
           {!w.trader ? (
-            <p className="mt-2 text-xs text-muted-foreground">Connect the QRDX Wallet to see your positions.</p>
+            <div className="mt-4 rounded-xl border">
+              <Nothing title="Your positions live here">Connect the QRDX Wallet to see what you have in this pool, and collect what it has earned.</Nothing>
+            </div>
           ) : mine.length === 0 ? (
-            <p className="mt-2 text-xs text-muted-foreground">No positions in this pool.</p>
+            <div className="mt-4 rounded-xl border">
+              <Nothing title="No positions yet">Choose a range beside, and an amount. The narrower the range, the more of each fee it earns while the price is inside.</Nothing>
+            </div>
           ) : (
-            <div className="mt-2 space-y-2">
+            <div className="mt-4 space-y-3">
               {mine.map((pos) => (
                 <PositionCard
                   key={pos.position_id}
                   pos={pos}
                   t0={t0}
                   t1={t1}
+                  market={p.market}
                   busy={busy}
                   onCollect={() => send(`c${pos.position_id}`, 'REMOVE_LIQUIDITY', { pool_id: poolId, position_id: pos.position_id, amount: '0' }, `Collect fees from ${t0.symbol}/${t1.symbol}`)}
                   onRemove={() => send(`r${pos.position_id}`, 'REMOVE_LIQUIDITY', { pool_id: poolId, position_id: pos.position_id }, `Remove ${t0.symbol}/${t1.symbol} position`)}
@@ -167,28 +191,29 @@ export function PoolDetail({ poolId }: { poolId: string }) {
           )}
         </section>
 
-        <section className="rounded-lg border p-4">
-          <h2 className="text-sm font-medium">Add liquidity</h2>
-          <div className="mt-3 grid grid-cols-4 gap-1">
-            {RANGES.map((r) => (
-              <button key={r.id} onClick={() => setRange(r.id)} className={cn('rounded border py-1 text-xs', range === r.id ? 'border-primary bg-accent' : 'text-muted-foreground')}>
-                {r.label}
-              </button>
-            ))}
+        <section className="h-fit rounded-xl border bg-card p-5 lg:sticky lg:top-6">
+          <h2 className="text-[15px] font-medium tracking-tight">Add liquidity</h2>
+          <div className="mt-4">
+            <Segment fill label="Price range" value={range} onChange={(v) => setRange(v as typeof range)} options={RANGES.map((r) => ({ value: r.id, label: r.id === 'full' ? 'Full' : r.label }))} />
           </div>
-          <p className="mt-2 text-xs text-muted-foreground tabular">
-            {fmtPrice(String(tickPrice(lower)), ref)} – {range === 'full' ? '∞' : fmtPrice(String(tickPrice(upper)), ref)} {unit}
+          <p className="num mt-3 text-xs leading-relaxed text-muted-foreground">
+            {range === 'full' ? '0' : fmtPrice(String(low), ref)} to {range === 'full' ? '∞' : fmtPrice(String(high), ref)} {unit}
             <span className="block">Ticks {lower} to {upper}</span>
           </p>
-          <div className="mt-3 flex gap-1 text-xs">
-            {([0, 1] as const).map((s) => (
-              <button key={s} onClick={() => setSide(s)} className={cn('rounded px-2 py-0.5', side === s ? 'bg-accent' : 'text-muted-foreground')}>
-                Deposit by {(s === 0 ? t0 : t1).symbol}
-              </button>
-            ))}
-          </div>
-          <Input value={amount} onChange={(e) => setAmount(e.target.value.trim())} placeholder={`${(side === 0 ? t0 : t1).symbol} amount`} className="mt-2 h-9 text-right tabular" />
-          <div className="mt-3 space-y-1 rounded-md bg-muted/40 p-2 text-xs">
+          <label className="field mt-4 flex h-12 items-center gap-3 px-3">
+            <input value={amount} onChange={(e) => setAmount(e.target.value.trim())} inputMode="decimal" placeholder="0.00" aria-label={`${(side === 0 ? t0 : t1).symbol} amount`} className="num min-w-0 flex-1 bg-transparent text-lg" />
+            <Segment
+              size="xs"
+              label="Deposit measured in"
+              value={String(side)}
+              onChange={(v) => setSide(Number(v) as 0 | 1)}
+              options={[
+                { value: '0', label: t0.symbol },
+                { value: '1', label: t1.symbol },
+              ]}
+            />
+          </label>
+          <div className="mt-4 space-y-2 border-y py-3 text-xs">
             <Line k={`${t0.symbol} deposit`} v={q.data ? fmtSize(q.data.amount0) : '—'} sub={w.trader ? `bal ${fmtSize(balance(t0))}` : undefined} />
             <Line k={`${t1.symbol} deposit`} v={q.data ? fmtSize(q.data.amount1) : '—'} sub={w.trader ? `bal ${fmtSize(balance(t1))}` : undefined} />
             <Line k="Liquidity" v={q.data ? fixed(q.data.liquidity, 4) : '—'} />
@@ -210,7 +235,7 @@ export function PoolDetail({ poolId }: { poolId: string }) {
             )}
           </div>
           {msg && <p className={cn('mt-2 text-xs', msg.ok ? 'text-bid' : 'text-ask')}>{msg.text}</p>}
-          <p className="mt-2 text-[10px] text-muted-foreground">
+          <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
             The deposit is what the node charges if the price has not moved when the block executes. The receipt carries the
             position id.
           </p>
@@ -220,10 +245,18 @@ export function PoolDetail({ poolId }: { poolId: string }) {
   )
 }
 
+/** One end of a position's range as its market quotes it; the ends of a full-range position are 0 and ∞. */
+function edge(price: string, inverted: boolean): string {
+  const v = inverted ? 1 / Number(price) : Number(price)
+  if (!(v > 1e-15)) return '0'
+  return v > 1e15 ? '∞' : fmtPrice(orientPrice(price, inverted))
+}
+
 function PositionCard({
   pos,
   t0,
   t1,
+  market,
   busy,
   onCollect,
   onRemove,
@@ -231,18 +264,19 @@ function PositionCard({
   pos: LpPosition
   t0: ApiAsset
   t1: ApiAsset
+  market: PoolDetailData['market']
   busy: string | null
   onCollect: () => void
   onRemove: () => void
 }) {
   return (
-    <div className="rounded-lg border p-3 text-xs tabular">
+    <div className="num rounded-xl border bg-card p-4 text-xs">
       <div className="flex items-center justify-between">
         <span className="font-mono text-muted-foreground">{pos.position_id.slice(0, 12)}</span>
         <span className={pos.in_range ? 'text-bid' : 'text-warn'}>{pos.in_range ? 'In range' : 'Out of range'}</span>
       </div>
       <div className="mt-1">
-        Range {fmtPrice(pos.price_lower)} – {fmtPrice(pos.price_upper)} {t1.symbol}/{t0.symbol}
+        Range {edge(market.inverted ? pos.price_upper : pos.price_lower, market.inverted)} to {edge(market.inverted ? pos.price_lower : pos.price_upper, market.inverted)} {market.quote.symbol} per {market.base.symbol}
       </div>
       <div className="mt-1 grid grid-cols-2 gap-1">
         <span>
@@ -260,15 +294,6 @@ function PositionCard({
           Remove all
         </Button>
       </div>
-    </div>
-  )
-}
-
-function Box({ k, v }: { k: string; v: string }) {
-  return (
-    <div className="rounded-lg border p-3">
-      <div className="text-[11px] text-muted-foreground">{k}</div>
-      <div className="mt-0.5 text-sm tabular">{v}</div>
     </div>
   )
 }

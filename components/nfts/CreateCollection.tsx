@@ -1,9 +1,9 @@
 'use client'
 
 import { useState } from 'react'
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, ImagePlus } from 'lucide-react'
+import { ImagePlus } from 'lucide-react'
+import { Eyebrow, PageHeader } from '@/components/motion'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { TradeGate } from '@/components/trade/TradeGate'
@@ -47,7 +47,7 @@ export function CreateCollection() {
           : maxSupply && !/^[1-9]\d*$/.test(maxSupply)
             ? 'The max supply is a whole number'
             : !Number.isFinite(bps) || bps < 0 || bps > 10_000
-              ? 'The royalty is 0–100 %'
+              ? 'The royalty is 0–100%'
               : null
 
   const create = async () => {
@@ -74,17 +74,16 @@ export function CreateCollection() {
   }
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-6">
-      <Link href="/nfts" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="h-3.5 w-3.5" /> NFT market
-      </Link>
-      <h1 className="mt-3 text-2xl font-semibold tracking-tight">Create a collection</h1>
-      <p className="mt-1 text-sm text-muted-foreground">
-        A native collection on {network.name}: no contract to deploy. Every NFT minted into it is verified as part of it, because only its mint authority (you) can mint.
-      </p>
-      <div className="mt-5 grid gap-5 sm:grid-cols-[1fr_180px]">
-        <TradeGate action="create a collection">
-          <div className="space-y-3">
+    <main>
+      <PageHeader
+        back={{ href: '/nfts', label: 'NFT market' }}
+        title={[{ text: 'Create a' }, { text: 'collection', serif: true }]}
+        text={`A native collection on ${network.name}: no contract to deploy. Every NFT minted into it is verified as part of it, because only its mint authority (you) can mint.`}
+      />
+      <div className="mx-auto mt-10 grid w-full max-w-[1200px] grid-cols-1 items-start gap-8 px-4 sm:px-8 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="overflow-hidden rounded-xl border bg-card">
+        <TradeGate page action="create a collection">
+          <div className="space-y-5 p-5 sm:p-6">
             <Field label="Name">
               <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={64} placeholder="Quantum Art" />
             </Field>
@@ -102,18 +101,18 @@ export function CreateCollection() {
                 <Input value={royalty} onChange={(e) => setRoyalty(e.target.value.replace(/[^0-9.]/g, ''))} inputMode="decimal" className="tabular" />
               </Field>
             </div>
-            {bps > 1000 && <p className="text-[11px] text-warn">Royalties above 10 % make buyers think twice.</p>}
+            {bps > 1000 && <p className="text-[11px] text-warn">Royalties above 10% make buyers think twice.</p>}
             <label className="flex cursor-pointer gap-2 text-xs">
-              <input type="checkbox" checked={soulbound} onChange={(e) => setSoulbound(e.target.checked)} className="mt-0.5" />
+              <input type="checkbox" checked={soulbound} onChange={(e) => setSoulbound(e.target.checked)} className="mt-0.5 accent-[hsl(var(--foreground))]" />
               <span>
-                <b>Soulbound</b>
+                <span className="text-[13px] font-medium">Soulbound</span>
                 <span className="block text-muted-foreground">NFTs can never be transferred or sold: badges, memberships, credentials.</span>
               </span>
             </label>
             <label className="flex cursor-pointer gap-2 text-xs">
-              <input type="checkbox" checked={lockMetadata} onChange={(e) => setLockMetadata(e.target.checked)} className="mt-0.5" />
+              <input type="checkbox" checked={lockMetadata} onChange={(e) => setLockMetadata(e.target.checked)} className="mt-0.5 accent-[hsl(var(--foreground))]" />
               <span>
-                <b>Freeze the metadata</b>
+                <span className="text-[13px] font-medium">Freeze the metadata</span>
                 <span className="block text-muted-foreground">Nobody can ever change the collection&apos;s or its NFTs&apos; names and URIs. Otherwise you can.</span>
               </span>
             </label>
@@ -123,10 +122,11 @@ export function CreateCollection() {
             <Steps steps={steps} />
           </div>
         </TradeGate>
-        <div>
-          <p className="mb-1 text-[11px] text-muted-foreground">Preview</p>
+        </div>
+        <div className="lg:sticky lg:top-6">
+          <Eyebrow className="mb-3">Preview</Eyebrow>
           <NftImage uri={uri} name={name || 'New'} />
-          <p className="mt-1 truncate text-sm font-medium">{name || 'Collection name'}</p>
+          <p className="mt-3 truncate text-[15px] font-medium tracking-tight">{name || 'Collection name'}</p>
         </div>
       </div>
     </main>
@@ -173,7 +173,7 @@ export function MintPanel({ collection, onMinted }: { collection: NodeNftCollect
   }
 
   return (
-    <details className="rounded-xl border p-3 text-sm">
+    <details className="rounded-xl border bg-card p-4 text-sm">
       <summary className="flex cursor-pointer items-center gap-1.5 font-medium">
         <ImagePlus className="h-4 w-4" /> Mint into {collection.name}
         <span className="text-xs font-normal text-muted-foreground">you are its mint authority</span>

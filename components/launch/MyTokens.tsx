@@ -58,7 +58,7 @@ export function MyTokens() {
 
   return (
     <section className="mt-4 rounded-lg border bg-card p-4">
-      <h2 className="text-base font-semibold">Your tokens</h2>
+      <h2 className="text-base font-medium">Your tokens</h2>
       <p className="mt-1 text-xs text-muted-foreground">Tokens you created, or may mint.</p>
       <div className="mt-3 space-y-3">
         {mine.map((t) => (
@@ -96,7 +96,7 @@ function TokenCard({ t, balance }: { t: TokenRow & { canMint: boolean }; balance
     setMsg(null)
     try {
       await w.sendExchange({ op, params, label })
-      setMsg({ ok: true, text: 'Submitted. It executes when the next block includes it (~3 min).' })
+      setMsg({ ok: true, text: 'Submitted. It executes in the next block.' })
       setOpen(null)
       setAmount('')
     } catch (e) {

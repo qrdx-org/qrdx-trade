@@ -106,8 +106,8 @@ export function TokenStandard({ value, onChange, creator }: { value: TokenExtens
         <Group title="Transfers">
           <Toggle checked={value.nonTransferable} onChange={(nonTransferable) => set({ nonTransferable, transferFeeBps: nonTransferable ? '' : value.transferFeeBps })} label="Soulbound (non-transferable)" hint="Only minted and burned; holders can never send it. Badges, memberships, credentials." />
           {!value.nonTransferable && (
-            <Row label="Transfer fee" hint="Basis points withheld from every holder-to-holder transfer for you to collect (100 = 1 %). Empty for none. A new rate can be set later and applies 100 blocks after.">
-              <div className="flex gap-1">
+            <Row label="Transfer fee" hint="Basis points withheld from every holder-to-holder transfer for you to collect (100 = 1%). Empty for none. A new rate can be set later and applies 100 blocks after.">
+              <div className="flex gap-1.5">
                 <Input value={value.transferFeeBps} onChange={(e) => set({ transferFeeBps: e.target.value.replace(/\D/g, '') })} inputMode="numeric" placeholder="bps, e.g. 50" className="h-8 w-28 tabular" aria-label="Transfer fee in basis points" />
                 {fee && <Input value={value.maxTransferFee} onChange={(e) => set({ maxTransferFee: e.target.value.trim() })} inputMode="decimal" placeholder="max fee per transfer (optional)" className="h-8 flex-1 tabular" aria-label="Maximum fee per transfer" />}
               </div>
@@ -147,7 +147,7 @@ export function TokenStandard({ value, onChange, creator }: { value: TokenExtens
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="space-y-2">
-      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{title}</p>
+      <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{title}</p>
       {children}
     </div>
   )
@@ -166,7 +166,7 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
 function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint: string }) {
   return (
     <label className="flex cursor-pointer gap-2">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5" />
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 accent-[hsl(var(--foreground))]" />
       <span>
         <span className="font-medium">{label}</span>
         <span className="block text-[11px] text-muted-foreground">{hint}</span>
@@ -177,9 +177,9 @@ function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange
 
 function Choice<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
-    <div className="grid grid-cols-3 gap-1">
+    <div className="grid grid-cols-3 gap-1.5">
       {options.map(([k, label]) => (
-        <button key={k} type="button" onClick={() => onChange(k)} className={cn('rounded border py-1 text-xs', value === k ? 'border-primary bg-accent' : 'text-muted-foreground')}>
+        <button key={k} type="button" onClick={() => onChange(k)} className={cn('press rounded-lg border py-2 text-xs', value === k ? 'border-foreground font-medium text-foreground' : 'text-muted-foreground hover:border-foreground/30 hover:text-foreground')}>
           {label}
         </button>
       ))}

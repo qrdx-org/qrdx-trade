@@ -2,7 +2,8 @@
 
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, ArrowRight, Check, CheckCircle2, ChevronDown, Circle, Droplets, Gauge, Loader2, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Check, CheckCircle2, ChevronDown, Circle, Droplets, Loader2, XCircle } from 'lucide-react'
+import { Nothing, PageHeader, Pill, Slider } from '@/components/motion'
 import { Button } from '@/components/ui/button'
 import { TokenPicker } from '@/components/swap/SwapCard'
 import { TokenBadge } from '@/components/trade/TokenBadge'
@@ -161,51 +162,39 @@ export function CreatePerp() {
 
   return (
     <main>
-      <section className="hero-glow border-b">
-        <div className="mx-auto max-w-6xl px-4 pb-8 pt-10">
-          <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
-            <Gauge className="h-3.5 w-3.5" /> Perpetuals · {slot === 'test' ? network.name : 'Testnet only'}
-          </p>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">List a token perpetual</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-            Open leveraged longs and shorts on any token that trades on QRDX. The market is named by the token&apos;s address and priced from
-            the token&apos;s own pools: no vote and no key sets its price. Perpetuals on off-chain assets such as BTC are listed by governance.
-          </p>
-        </div>
-      </section>
+      <PageHeader
+        eyebrow={`Perpetuals, ${slot === 'test' ? network.name : 'testnet only'}`}
+        title={[{ text: 'List a token' }, { text: 'perpetual', serif: true }]}
+        text="Open leveraged longs and shorts on any token that trades on QRDX. The market is named by the token’s address and priced from the token’s own pools: no vote and no key sets its price. Perpetuals on off-chain assets such as BTC are listed by governance."
+      />
 
-      <div className="mx-auto mt-8 grid max-w-6xl gap-6 px-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="mx-auto mt-10 grid w-full max-w-[1200px] grid-cols-1 gap-8 px-4 sm:px-8 lg:grid-cols-[minmax(0,1fr)_340px]">
         {slot !== 'test' ? (
-          <div className="rounded-xl border bg-card p-8 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border bg-background">
-              <Gauge className="h-5 w-5 text-primary" />
-            </div>
-            <h2 className="mt-4 text-lg font-semibold">Listing markets is open on testnet</h2>
-            <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
+          <div className="h-fit rounded-xl border bg-card">
+            <Nothing title="Listing markets is open on testnet" action={<Pill onClick={() => void setSlot('test')}>Switch to testnet</Pill>}>
               Try a new perpetual on test tokens first. Switch the site to testnet; with a wallet connected, the wallet asks to switch too.
-            </p>
-            <Button className="mt-5" onClick={() => void setSlot('test')}>
-              Switch to testnet
-            </Button>
+            </Nothing>
           </div>
         ) : features.known && !features.trading ? (
-          <div className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground">This network&apos;s node does not list token perpetuals yet.</div>
+          <div className="h-fit rounded-xl border bg-card">
+            <Nothing title="Not on this network yet">This network&apos;s node does not list token perpetuals.</Nothing>
+          </div>
         ) : created && stage ? (
           <Progress created={created} stage={stage} error={error} lev={lev} onReset={() => (setCreated(null), setStage(null), setToken(null))} />
         ) : (
           <div className="overflow-hidden rounded-xl border bg-card">
-            <TradeGate action="list a market">
+            <TradeGate page action="list a market">
               <div className="space-y-6 p-5">
                 <Step n={1} title="Token" hint="Chosen by address. A symbol proves nothing: anyone can launch a token with any symbol.">
                   <button
                     onClick={() => setPicking(true)}
-                    className="flex h-14 w-full items-center gap-3 rounded-lg border bg-background px-4 text-left transition-colors hover:border-foreground/30"
+                    className="flex h-14 w-full items-center gap-3 press rounded-lg border px-4 text-left hover:border-foreground/30"
                   >
                     {token ? (
                       <>
                         <TokenBadge asset={token} size="md" />
                         <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-semibold">{token.symbol}</span>
+                          <span className="block text-sm font-medium">{token.symbol}</span>
                           <span className={cn('num block truncate text-[11px]', token.verified ? 'text-muted-foreground' : 'text-warn')}>
                             {token.verified ? token.name : 'Unverified'} · {token.address}
                           </span>
@@ -221,16 +210,10 @@ export function CreatePerp() {
 
                 <Step n={2} title="Maximum leverage" hint={`Token perpetuals take up to ${maxLev}× and isolated margin only. Initial margin is 1 ÷ leverage, maintenance half of that.`}>
                   <div className="flex items-center gap-4">
-                    <input
-                      type="range"
-                      min={1}
-                      max={maxLev}
-                      value={lev}
-                      onChange={(e) => setLev(Number(e.target.value))}
-                      aria-label="Maximum leverage"
-                      className="w-full accent-[hsl(var(--primary))]"
-                    />
-                    <span className="num w-14 text-right text-2xl font-semibold">{lev}×</span>
+                    <div className="flex-1">
+                      <Slider label="Maximum leverage" min={1} max={maxLev} value={lev} onChange={setLev} format={(v) => `${v}×`} />
+                    </div>
+                    <span className="num w-14 text-right text-2xl font-medium">{lev}×</span>
                   </div>
                   <div className="mt-3 grid grid-cols-3 gap-2 text-center">
                     <Metric k="Initial margin" v={`${trim(100 / lev)}%`} />
@@ -251,7 +234,7 @@ export function CreatePerp() {
                       placeholder={minSeed ?? '0'}
                       inputMode="decimal"
                       aria-label="Seed liquidity"
-                      className="num h-12 w-full rounded-lg border bg-background px-4 pr-24 text-lg font-semibold outline-none transition-colors placeholder:text-muted-foreground/50 focus:border-foreground/30"
+                      className="field num h-12 w-full px-4 pr-24 text-lg font-medium outline-none placeholder:text-muted-foreground/50"
                     />
                     <span className="absolute inset-y-0 right-4 flex items-center text-sm text-muted-foreground">{unit}</span>
                   </div>
@@ -273,7 +256,7 @@ export function CreatePerp() {
                 </Step>
 
                 <Step n={4} title="Review">
-                  <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-lg border bg-muted/30 p-4 text-sm">
+                  <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 border-y py-4 text-sm">
                     <Row k="Market">{token ? `${token.symbol}-${c?.quote ?? 'USD'} perpetual` : '—'}</Row>
                     <Row k="Priced from">{c?.spot.route === 'qrdx' ? `${token?.symbol} pools, through QRDX` : `${token?.symbol ?? 'The token'}'s pools against ${unit}`}</Row>
                     <Row k="Margin">Isolated only, settled in {unit}</Row>
@@ -286,7 +269,7 @@ export function CreatePerp() {
                 </Step>
 
                 {error && <p className="rounded-md bg-ask/10 px-3 py-2 text-sm text-ask">{error}</p>}
-                <Button className="h-12 w-full text-base font-semibold" disabled={!!problem || stage === 'signing' || !w.rightNetwork} onClick={create}>
+                <Button className="h-12 w-full text-[15px]" disabled={!!problem || stage === 'signing' || !w.rightNetwork} onClick={create}>
                   {stage === 'signing' ? (
                     <>
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Confirm in wallet…
@@ -306,10 +289,10 @@ export function CreatePerp() {
 
         <aside className="space-y-4">
           <div className="rounded-xl border bg-card p-4">
-            <h3 className="text-sm font-semibold">Live perpetuals</h3>
+            <h3 className="text-[15px] font-medium tracking-tight">Live perpetuals</h3>
             <div className="mt-2 space-y-0.5">
               {(perps.data?.perps ?? []).map((m) => (
-                <Link key={m.id} href={m.path} className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent">
+                <Link key={m.id} href={m.path} className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-foreground/[0.04]">
                   <span className="flex min-w-0 items-center gap-2">
                     <TokenBadge asset={m.baseAsset ?? { symbol: m.symbol, color: '#64748b', verified: true }} size="sm" />
                     <span className="truncate font-medium">
@@ -325,7 +308,7 @@ export function CreatePerp() {
             </div>
           </div>
           <div className="rounded-xl border bg-card p-4">
-            <h3 className="text-sm font-semibold">How a token perpetual works</h3>
+            <h3 className="text-[15px] font-medium tracking-tight">How a token perpetual works</h3>
             <ol className="mt-3 space-y-3 text-xs leading-relaxed text-muted-foreground">
               <li>
                 <b className="text-foreground">1. Priced from the token&apos;s pools.</b> Each block the market reads the deepest path of pools from the
@@ -430,7 +413,7 @@ function Progress({
   ]
   return (
     <div className="rounded-xl border bg-card p-6">
-      <h2 className="text-lg font-semibold">{stage === 'failed' ? 'The market was not listed' : stage === 'priced' ? `The ${created.symbol} perpetual is live` : `Listing the ${created.symbol} perpetual`}</h2>
+      <h2 className="text-lg font-medium">{stage === 'failed' ? 'The market was not listed' : stage === 'priced' ? `The ${created.symbol} perpetual is live` : `Listing the ${created.symbol} perpetual`}</h2>
       <ol className="mt-5 space-y-4">
         {steps.map((s, i) => {
           const done = at > i || (stage === 'priced' && i === 3)
@@ -445,7 +428,7 @@ function Progress({
                     <Check className="h-3 w-3" />
                   </span>
                 ) : now ? (
-                  <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                  <Loader2 className="h-5 w-5 animate-spin" />
                 ) : (
                   <Circle className="h-5 w-5 text-muted-foreground/40" />
                 )}
@@ -479,9 +462,9 @@ function Step({ n, title, hint, children }: { n: number; title: string; hint?: s
   return (
     <section>
       <div className="mb-3 flex items-baseline gap-3">
-        <span className="num flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold">{n}</span>
+        <span className="w-6 shrink-0 font-mono text-[11px] text-signal">{String(n).padStart(2, '0')}</span>
         <div>
-          <h3 className="text-sm font-semibold">{title}</h3>
+          <h3 className="text-[15px] font-medium tracking-tight">{title}</h3>
           {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
         </div>
       </div>
@@ -494,7 +477,7 @@ function Metric({ k, v, hint }: { k: string; v: string; hint?: string }) {
   return (
     <div className="rounded-lg border px-2 py-2" title={hint}>
       <div className="text-[11px] text-muted-foreground">{k}</div>
-      <div className="num text-sm font-semibold">{v}</div>
+      <div className="num text-sm font-medium">{v}</div>
     </div>
   )
 }

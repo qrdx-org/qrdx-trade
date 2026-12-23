@@ -2,7 +2,8 @@
 
 import Link from 'next/link'
 import { useMemo, useState } from 'react'
-import { Lock, Rocket, ShieldCheck, Snowflake } from 'lucide-react'
+import { Lock, ShieldCheck, Snowflake } from 'lucide-react'
+import { Nothing, Segment, spotlight } from '@/components/motion'
 import { TokenBadge } from '@/components/trade/TokenBadge'
 import { shortAddress } from '@/lib/assets'
 import { compact, percent, price as fmtPrice, tone } from '@/lib/format'
@@ -32,40 +33,34 @@ export function LaunchFeed({ refreshKey }: { refreshKey?: number }) {
 
   return (
     <section>
-      <div className="flex items-center gap-2">
-        <h2 className="text-base font-semibold">Community coins</h2>
-        <div className="ml-auto flex gap-1 text-xs">
-          {(
-            [
-              ['new', 'New'],
-              ['cap', 'Market cap'],
-              ['volume', '24h volume'],
-            ] as const
-          ).map(([k, label]) => (
-            <button key={k} onClick={() => setSort(k)} className={cn('rounded px-2 py-1', sort === k ? 'bg-accent' : 'text-muted-foreground')}>
-              {label}
-            </button>
-          ))}
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-[22px] font-medium tracking-[-0.03em]">Community coins</h2>
+        <Segment
+          size="xs"
+          label="Sort coins by"
+          value={sort}
+          onChange={(v) => setSort(v as Sort)}
+          options={[
+            { value: 'new', label: 'New' },
+            { value: 'cap', label: 'Market cap' },
+            { value: 'volume', label: '24h volume' },
+          ]}
+        />
       </div>
-      <p className="mt-1 text-xs text-muted-foreground">
+      <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
         Anyone can launch a coin, under any name. These are not verified: check the address, the supply flags and who holds
         it before you buy.
       </p>
       {error && !data && <p className="mt-6 text-sm text-muted-foreground">Launches unavailable: the {network.name} node did not answer.</p>}
       {data && rows.length === 0 && (
-        <div className="mt-6 rounded-xl border border-dashed px-6 py-14 text-center">
-          <Rocket className="mx-auto h-6 w-6 text-muted-foreground" aria-hidden />
-          <p className="mt-3 text-sm font-medium">No coin has launched on {network.name} yet</p>
-          <p className="mx-auto mt-1 max-w-md text-[13px] leading-relaxed text-muted-foreground">
-            The first one appears here as soon as its block lands, with its price, market cap and how far along its launch curve it is.
-          </p>
+        <div className="mt-6 rounded-xl border">
+          <Nothing title={`No coin has launched on ${network.name} yet`}>The first one appears here as soon as its block lands, with its price, market cap and how far along its launch curve it is.</Nothing>
         </div>
       )}
       {!data && !error && (
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-busy>
           {Array.from({ length: 3 }, (_, i) => (
-            <div key={i} className="h-36 animate-pulse rounded-xl border bg-muted/30" />
+            <div key={i} className="h-36 sheen rounded-xl" />
           ))}
         </div>
       )}
@@ -81,12 +76,12 @@ export function LaunchFeed({ refreshKey }: { refreshKey?: number }) {
 function LaunchCard({ l, height }: { l: Launch; height: number | null }) {
   const m = l.market
   const body = (
-    <div className={cn('h-full rounded-lg border p-3 transition-colors', m && 'hover:bg-accent/50')}>
+    <div onPointerMove={spotlight} className={cn('spot h-full rounded-xl border bg-card p-4 transition-colors duration-300', m && 'hover:border-foreground/30')}>
       <div className="flex items-start gap-3">
         <TokenBadge asset={l.token} size="lg" />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
-            <span className="truncate font-semibold">{l.token.name}</span>
+            <span className="truncate font-medium">{l.token.name}</span>
             <span className="shrink-0 text-xs text-muted-foreground">{l.token.symbol}</span>
           </div>
           <div className="font-mono text-[11px] text-muted-foreground">{shortAddress(l.token.address ?? '', 6)}</div>
@@ -111,7 +106,7 @@ function LaunchCard({ l, height }: { l: Launch; height: number | null }) {
       ) : (
         <p className="mt-3 text-xs text-muted-foreground">
           No market yet.{' '}
-          <Link href={`/launch?token=${l.token.address}`} className="text-primary hover:underline">
+          <Link href={`/launch?token=${l.token.address}`} className="text-foreground underline decoration-foreground/25 underline-offset-4 transition-colors hover:decoration-foreground">
             Start one
           </Link>
         </p>

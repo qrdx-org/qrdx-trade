@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { BookOpen, Boxes, Github } from 'lucide-react'
+import { RollingNumber } from '@/components/motion'
 import { useApi } from '@/lib/hooks/useApi'
 import { useStreamHeight } from '@/lib/hooks/useNodeStream'
 import { useNet } from '@/lib/wallet/WalletContext'
@@ -35,7 +36,7 @@ export function StatusBar() {
   const ago = seen ? Math.max(0, Math.round((now - seen) / 1000)) : null
 
   return (
-    <div className="flex h-7 shrink-0 items-center gap-4 border-t bg-card px-3 text-[11px] text-muted-foreground">
+    <div className="flex h-7 shrink-0 items-center gap-5 border-t border-foreground/10 px-3 text-[11px] text-muted-foreground">
       <span className="flex items-center gap-1.5" title={data?.latencyMs != null ? `Node answered in ${data.latencyMs} ms` : undefined}>
         <span
           className={cn(
@@ -50,7 +51,7 @@ export function StatusBar() {
       </span>
 
       <span className="hidden items-center gap-1.5 sm:flex">
-        <span className={cn('rounded-sm px-1 text-[10px] font-semibold uppercase tracking-wide', slot === 'test' ? 'bg-warn/15 text-warn' : 'bg-primary/15 text-primary')}>
+        <span className={cn('font-mono text-[10px] uppercase tracking-[0.12em]', slot === 'test' ? 'text-warn' : 'text-foreground')}>
           {slot === 'test' ? (network.id === 'local' ? 'Local' : 'Testnet') : 'Mainnet'}
         </span>
         {network.name} · chain {network.chainId}
@@ -59,7 +60,7 @@ export function StatusBar() {
       {height != null && height >= 0 && (
         <span className="flex items-center gap-1.5" title={`One block a slot, ${Math.round((data?.blockTimeSec ?? 0.25) * 1000)} ms apart${streamHeight != null ? '; live from the node' : ''}`}>
           <Boxes className="h-3 w-3" />
-          <span className="num text-foreground/80">#{height.toLocaleString()}</span>
+          <RollingNumber instant value={`#${height.toLocaleString('en-US')}`} className="text-foreground/80" />
           {streamHeight != null ? (
             <span className="hidden md:inline">· live</span>
           ) : (

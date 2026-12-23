@@ -81,7 +81,7 @@ export function DeployMarket({ onDeployed }: { onDeployed: () => void }) {
         </div>
       )}
       {state.address && (
-        <p className="mt-3 rounded-md bg-muted p-2 text-xs">
+        <p className="mt-3 rounded-lg bg-foreground/[0.04] p-3 text-xs">
           The market is <span className="font-mono">{state.address}</span>: trading is open.
         </p>
       )}

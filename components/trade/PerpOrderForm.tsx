@@ -1,11 +1,12 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { ConnectButton } from '@/components/wallet/ConnectButton'
+import { ChevronDown } from 'lucide-react'
+import { Check, Collapse, Disclosure, Menu, Segment, Slider } from '@/components/motion'
+import { digits, Entry, KindTabs, Line, ProtectFields, Quick, Said, ShareSlider, SideSwitch, Submit, Summary, Term, TifPicker, type Tif } from '@/components/trade/ticket/parts'
+import { useTicket, useTicketPatches, type OrderKind, type OrderSide } from '@/components/trade/ticket/store'
 import { dec, div, isAmount, mul, round, str } from '@/lib/decimal'
-import { compact, fixed, price as fmtPrice } from '@/lib/format'
+import { compact, fixed, price as fmtPrice, size as fmtSize } from '@/lib/format'
 import { collateralShortfall, gridPrice, gridPriceError, gridSizeError, walletCollateral } from '@/lib/perps'
 import { perpTriggerKind, protectiveLegError, triggerGas, twapPlan } from '@/lib/orders'
 import { useFeatures } from '@/lib/hooks/useFeatures'
@@ -13,15 +14,8 @@ import type { AccountResponse, OrderBook, PerpMarket } from '@/lib/types'
 import { useWallet } from '@/lib/wallet/WalletContext'
 import { cn } from '@/lib/utils'
 
-type Side = 'buy' | 'sell'
-type Kind = 'limit' | 'market' | 'stop' | 'twap'
-type Tif = 'gtc' | 'ioc' | 'fok' | 'alo'
-const TIFS: { id: Tif; label: string; title: string }[] = [
-  { id: 'gtc', label: 'GTC', title: 'Good till cancelled: what does not fill rests on the book' },
-  { id: 'alo', label: 'Post only', title: 'Refused if it would take: it only ever adds liquidity (pays the maker rate)' },
-  { id: 'ioc', label: 'IOC', title: 'Immediate or cancel: fills what it can now, cancels the rest' },
-  { id: 'fok', label: 'FOK', title: 'Fill or kill: fills whole, or nothing happens' },
-]
+type Side = OrderSide
+const VERBS: [string, string] = ['Long', 'Short']
 
 /** What perps collateral is called: the node reports a token address, "QRDX", or "". */
 export function collateralLabel(account: AccountResponse | null): string {
@@ -45,30 +39,20 @@ export function marketPrice(book: OrderBook | null, side: Side, slippagePct: num
   return gridPrice(str(p), szDecimals, side === 'buy' ? 'up' : 'down')
 }
 
-export function PerpOrderForm({
-  market,
-  book,
-  account,
-  pickedPrice,
-  pickedTrigger,
-}: {
-  market: PerpMarket
-  book: OrderBook | null
-  account: AccountResponse | null
-  pickedPrice: string | null
-  /** A chart level to use as a Stop order's trigger. */
-  pickedTrigger?: { price: string; at: number } | null
-}) {
+export function PerpOrderForm({ market, book, account }: { market: PerpMarket; book: OrderBook | null; account: AccountResponse | null }) {
   const w = useWallet()
+  const ticket = useTicket()
   const { trading, costs } = useFeatures()
   const perp = account?.perp ?? null
   const current = perp?.leverage[market.id]
   const [side, setSide] = useState<Side>('buy')
-  const [kindState, setKind] = useState<Kind>('limit')
+  const [kindState, setKind] = useState<OrderKind>('limit')
   // Stop and TWAP orders need a node with the trading features; fall back if it has none.
-  const kind: Kind = !trading && (kindState === 'stop' || kindState === 'twap') ? 'limit' : kindState
+  const kind: OrderKind = !trading && (kindState === 'stop' || kindState === 'twap') ? 'limit' : kindState
   const [price, setPrice] = useState('')
-  const [size, setSize] = useState('')
+  // What is typed in the size field, and whether it is in the asset or in its value.
+  const [sizeText, setSizeText] = useState('')
+  const [sizeIn, setSizeIn] = useState<'base' | 'quote'>('base')
   const [reduceOnly, setReduceOnly] = useState(false)
   const [tif, setTif] = useState<Tif>('gtc')
   const [hidden, setHidden] = useState(false)
@@ -77,15 +61,9 @@ export function PerpOrderForm({
   const [tp, setTp] = useState('')
   const [sl, setSl] = useState('')
   const [trigger, setTrigger] = useState('')
-  useEffect(() => {
-    if (pickedTrigger) {
-      setTrigger(pickedTrigger.price)
-      setKind('stop')
-    }
-  }, [pickedTrigger])
   const [stopLimit, setStopLimit] = useState('')
   const [minutes, setMinutes] = useState('30')
-  const [slippage] = useState(1)
+  const [slippage, setSlippage] = useState('1')
   const [lev, setLev] = useState('')
   const [mode, setMode] = useState<'cross' | 'isolated'>('cross')
   const [busy, setBusy] = useState<string | null>(null)
@@ -93,12 +71,23 @@ export function PerpOrderForm({
   const ref = Number(market.markPrice ?? market.oraclePrice ?? 1)
   const unit = collateralLabel(account)
 
-  useEffect(() => {
-    if (pickedPrice) {
-      setPrice(pickedPrice)
-      setKind('limit')
+  useTicketPatches((p) => {
+    if (p.side) setSide(p.side)
+    if (p.kind) setKind(p.kind)
+    if (p.price !== undefined) {
+      setPrice(p.price && gridPrice(p.price, market.szDecimals))
+      if (!p.kind) setKind('limit')
     }
-  }, [pickedPrice])
+    if (p.trigger !== undefined) {
+      setTrigger(p.trigger && gridPrice(p.trigger, market.szDecimals))
+      if (!p.kind) setKind('stop')
+    }
+    if (p.size !== undefined) (setSizeIn('base'), setSizeText(p.size))
+    if (p.tp !== undefined) setTp(p.tp)
+    if (p.sl !== undefined) setSl(p.sl)
+    if (p.tp || p.sl) (setWithTpSl(true), setReduceOnly(false))
+    setMsg(null)
+  })
   useEffect(() => {
     if (!price && market.markPrice) setPrice(gridPrice(market.markPrice, market.szDecimals))
   }, [market.markPrice, market.szDecimals, price])
@@ -112,21 +101,31 @@ export function PerpOrderForm({
     if (current) {
       setLev(current.leverage)
       setMode(current.mode)
-    } else if (!lev && effective) setLev(round(effective, 2))
-  }, [current, effective, lev])
+    } else if (effective) setLev((l) => l || round(effective, 2))
+  }, [current?.leverage, current?.mode, effective]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const mark = market.markPrice ?? market.oraclePrice ?? null
+  const slip = Number(slippage) > 0 && Number(slippage) <= 20 ? Number(slippage) : 1
   const execPrice =
     kind === 'market'
-      ? marketPrice(book, side, slippage, market.szDecimals)
+      ? marketPrice(book, side, slip, market.szDecimals)
       : kind === 'twap'
-        ? (marketPrice(book, side, slippage, market.szDecimals) ?? mark) // (for the margin estimate only)
-      : kind === 'stop'
-        ? stopLimit || trigger
-        : price
+        ? (marketPrice(book, side, slip, market.szDecimals) ?? mark) // (for the margin estimate only)
+        : kind === 'stop'
+          ? stopLimit || trigger
+          : price
+  // Where a market order would open, before the slippage it allows.
+  const entry = kind === 'market' ? ((side === 'buy' ? book?.bestAsk : book?.bestBid) ?? mark ?? '') : kind === 'stop' ? trigger : (execPrice ?? '')
+  const lots = market.szDecimals ?? 4
+  const size = (() => {
+    if (sizeIn === 'base') return sizeText
+    if (!isAmount(sizeText) || !isAmount(entry) || dec(entry) <= 0n) return ''
+    return round(str(div(dec(sizeText), dec(entry))), lots, 'down')
+  })()
   const stopKind = kind === 'stop' && mark && isAmount(trigger) && dec(trigger) > 0n ? perpTriggerKind(side, trigger, mark) : null
   const resting = kind === 'limit' && (tif === 'gtc' || tif === 'alo')
-  const attach = trading && withTpSl && !reduceOnly && (kind === 'limit' || kind === 'market')
+  const canAttach = trading && !reduceOnly && (kind === 'limit' || kind === 'market')
+  const attach = canAttach && withTpSl
   const notional = execPrice && isAmount(execPrice) && isAmount(size) ? str(mul(dec(execPrice), dec(size))) : null
   const leverage = current?.leverage ?? (lev || effective || '')
   const margin = notional && isAmount(leverage) && dec(leverage) > 0n ? str(div(dec(notional), dec(leverage))) : null
@@ -141,46 +140,68 @@ export function PerpOrderForm({
 
   const grid = (p: string) => gridPriceError(p, market.szDecimals, market.id)
   const problem = (() => {
-    if (!isAmount(size) || dec(size) <= 0n) return 'Enter a size.'
-    const lots = gridSizeError(size, market.szDecimals, market.id)
-    if (lots) return lots
+    if (!isAmount(size) || dec(size) <= 0n) return 'Enter a size'
+    const lotError = gridSizeError(size, market.szDecimals, market.id)
+    if (lotError) return lotError
     if (kind === 'stop') {
       if (isAmount(trigger) && grid(trigger)) return grid(trigger)
       if (stopLimit && isAmount(stopLimit) && grid(stopLimit)) return grid(stopLimit)
-      if (!isAmount(trigger) || dec(trigger) <= 0n) return 'Enter the trigger price.'
-      if (stopLimit && (!isAmount(stopLimit) || dec(stopLimit) <= 0n)) return 'Enter a limit price, or leave it empty for market.'
-      if (mark && dec(trigger) === dec(mark)) return 'The mark is at the trigger already: place an order instead.'
+      if (!isAmount(trigger) || dec(trigger) <= 0n) return 'Enter the trigger price'
+      if (stopLimit && (!isAmount(stopLimit) || dec(stopLimit) <= 0n)) return 'Enter a limit price, or leave it empty for market'
+      if (mark && dec(trigger) === dec(mark)) return 'The mark is at the trigger already'
       return null
     }
     if (kind === 'twap') {
-      if (!(twapMinutes >= 1 && twapMinutes <= 1440)) return 'A TWAP runs 1 minute to 24 hours.'
-      if (topUp && !canTopUp) return `Not enough ${unit} in the perps account or the wallet.`
+      if (!(twapMinutes >= 1 && twapMinutes <= 1440)) return 'A TWAP runs 1 minute to 24 hours'
+      if (topUp && !canTopUp) return `Not enough ${unit}`
       return null
     }
-    if (!execPrice) return kind === 'market' ? 'The book is empty on that side.' : 'Enter a price.'
-    if (!isAmount(execPrice) || dec(execPrice) <= 0n) return 'Enter a price.'
+    if (!execPrice) return kind === 'market' ? 'The book is empty on that side' : 'Enter a price'
+    if (!isAmount(execPrice) || dec(execPrice) <= 0n) return 'Enter a price'
     if (kind === 'limit' && grid(execPrice)) return grid(execPrice)
     if (resting && display) {
       const shown = gridSizeError(display, market.szDecimals, market.id)
       if (shown) return shown
-      if (!isAmount(display) || dec(display) <= 0n) return 'Enter the size shown at a time.'
-      if (dec(display) >= dec(size)) return 'An iceberg shows less than its size.'
+      if (!isAmount(display) || dec(display) <= 0n) return 'Enter the size shown at a time'
+      if (dec(display) >= dec(size)) return 'An iceberg shows less than its size'
     }
     if (attach && mark) {
-      const long = side === 'buy'
-      if (!tp && !sl) return 'Enter a take profit, a stop loss, or both.'
-      if (tp) {
-        const e = protectiveLegError(long, 'tp', tp, mark) ?? grid(tp)
-        if (e) return e
-      }
-      if (sl) {
-        const e = protectiveLegError(long, 'sl', sl, mark) ?? grid(sl)
+      if (!tp && !sl) return 'Enter a take profit, a stop loss, or both'
+      for (const [leg, p] of [['tp', tp], ['sl', sl]] as const) {
+        const e = p && (protectiveLegError(side === 'buy', leg, p, mark) ?? grid(p))
         if (e) return e
       }
     }
-    if (topUp && !canTopUp) return `Not enough ${unit} in the perps account or the wallet.`
+    if (topUp && !canTopUp) return `Not enough ${unit}`
     return null
   })()
+
+  // ── The share of what the account can open ──
+  const held = position && dec(position.size) !== 0n ? position.size.replace('-', '') : '0'
+  const free = str(dec(perp?.withdrawable ?? '0') + dec(inWallet ?? '0'))
+  const most = reduceOnly ? held : isAmount(leverage) && isAmount(entry) && dec(entry) > 0n ? round(str(div(mul(dec(free), dec(leverage)), dec(entry))), lots, 'down') : '0'
+  const setShare = (pct: number) => (setSizeIn('base'), setSizeText(round(str((dec(most) * BigInt(Math.round(pct))) / 100n), lots, 'down')))
+  const share = isAmount(size) && dec(most) > 0n ? (Number(size) / Number(most)) * 100 : 0
+
+  // ── What the chart shows of it ──
+  const { publish } = ticket
+  useEffect(() => {
+    publish(
+      kind === 'twap'
+        ? null
+        : {
+            side,
+            kind,
+            size: isAmount(size) ? size : '',
+            entry: isAmount(entry) ? entry : '',
+            field: kind === 'limit' ? 'price' : kind === 'stop' ? 'trigger' : null,
+            tp: attach && isAmount(tp) ? tp : '',
+            sl: attach && isAmount(sl) ? sl : '',
+            protects: canAttach,
+          }
+    )
+  }, [publish, side, kind, size, entry, attach, canAttach, tp, sl])
+  useEffect(() => () => publish(null), [publish])
 
   const run = async (key: string, fn: () => Promise<unknown>, ok: string) => {
     setBusy(key)
@@ -188,13 +209,14 @@ export function PerpOrderForm({
     try {
       await fn()
       setMsg({ ok: true, text: ok })
+      return true
     } catch (e) {
       setMsg({ ok: false, text: (e as Error).message })
+      return false
     } finally {
       setBusy(null)
     }
   }
-  const submitted = 'Submitted. It executes when the next block includes it (~3 min).'
 
   /** The order to sign: a PERP_ORDER, a PERP_TRIGGER (stop) or a TWAP_ORDER. */
   const orderRequest = () => {
@@ -269,9 +291,11 @@ export function PerpOrderForm({
           if (deposit) await w.sendExchange(deposit)
           await w.sendExchange(order)
         }
-        setSize('')
+        setSizeText('')
+        setTp('')
+        setSl('')
       },
-      submitted
+      kind === 'market' ? 'Submitted. It fills in the next block.' : 'Submitted. It is on the chart once a block takes it.'
     )
 
   const setLeverage = () =>
@@ -284,214 +308,176 @@ export function PerpOrderForm({
           label: `Set ${market.id} leverage ${lev}× ${mode}`,
           market: market.id,
         }),
-      submitted
+      'Submitted. The new leverage applies from the next block.'
     )
 
-  const levChanged = !current || current.leverage !== lev || current.mode !== mode
+  const flip = () => {
+    if (sizeIn === 'base') setSizeText(isAmount(size) && isAmount(entry) ? round(str(mul(dec(size), dec(entry))), 2) : '')
+    else setSizeText(size)
+    setSizeIn(sizeIn === 'base' ? 'quote' : 'base')
+  }
+  const fromBook = (v: string | null | undefined) => v && setPrice(gridPrice(v, market.szDecimals))
+  const maxLev = Math.max(1, Number(market.maxLeverage ?? 1))
+  const levChanged = isAmount(lev) && (!current || current.leverage !== lev || current.mode !== mode)
+  const advanced = [reduceOnly && 'Reduce only', kind === 'limit' && tif !== 'gtc' && { alo: 'Post only', ioc: 'IOC', fok: 'FOK', gtc: '' }[tif], resting && hidden && 'Hidden', resting && display && 'Iceberg'].filter(Boolean).join(' · ')
 
   return (
-    <div className="flex flex-1 flex-col gap-3.5 p-3">
-      <div className="flex items-center gap-2 text-xs">
-        <select
-          value={mode}
-          onChange={(e) => setMode(e.target.value as 'cross' | 'isolated')}
-          className="h-8 rounded-md border bg-background px-2 font-medium"
-        >
-          {/* A token perp takes isolated margin only (its spot oracle must reach no one's cross collateral). */}
-          {market.oracleSource !== 'spot' && <option value="cross">Cross</option>}
-          <option value="isolated">Isolated</option>
-        </select>
-        <input
-          value={lev}
-          onChange={(e) => setLev(e.target.value.trim())}
-          placeholder="default"
-          className="num h-8 w-16 rounded-md border bg-background px-2 text-right"
-          aria-label="Leverage"
-        />
-        <span className="text-muted-foreground">× · max {market.maxLeverage ?? '—'}×</span>
-        <Button
-          size="sm"
-          variant="outline"
-          className="ml-auto h-8 text-xs"
-          disabled={!w.trader || !levChanged || busy !== null || !isAmount(lev)}
-          onClick={setLeverage}
-        >
-          {busy === 'lev' ? '…' : 'Set'}
-        </Button>
-      </div>
-      <p className="-mt-2 text-[10px] text-muted-foreground">
-        {current
-          ? `On chain: ${current.leverage}× ${current.mode}`
-          : effective
-            ? `Not set: the node's default applies (${round(effective, 2)}× now)`
-            : "Not set: the node's default applies"}
-      </p>
-
-      <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1 text-sm">
-        {(['buy', 'sell'] as const).map((s) => (
-          <button
-            key={s}
-            onClick={() => setSide(s)}
-            className={cn('rounded-md py-1.5 font-semibold transition-all', side === s ? (s === 'buy' ? 'bg-bid text-white shadow-sm shadow-bid/30' : 'bg-ask text-white shadow-sm shadow-ask/30') : 'text-muted-foreground hover:text-foreground')}
-          >
-            {s === 'buy' ? 'Long' : 'Short'}
+    <div className="flex flex-1 flex-col gap-3 p-4">
+      <Menu
+        label="Margin and leverage"
+        align="end"
+        className="w-[calc(var(--radix-popover-trigger-width))] min-w-72 p-4"
+        trigger={
+          <button type="button" className="field press flex h-10 w-full items-center justify-between px-3 text-xs">
+            <span className="text-muted-foreground">Margin and leverage</span>
+            <span className="flex items-center gap-1.5 font-medium">
+              <span className="capitalize">{current?.mode ?? mode}</span>
+              <span className="num">{effective ? `${+round(effective, 2)}×` : 'default'}</span>
+              <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+            </span>
           </button>
-        ))}
-      </div>
-      <div className="flex items-center gap-4 border-b text-[13px]">
-        {(trading ? (['limit', 'market', 'stop', 'twap'] as const) : (['limit', 'market'] as const)).map((k) => (
-          <button key={k} onClick={() => setKind(k)} className={cn('relative pb-2 font-medium transition-colors', kind === k ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')}>
-            {k === 'limit' ? 'Limit' : k === 'market' ? 'Market' : k === 'stop' ? 'Stop' : 'TWAP'}
-            {kind === k && <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-foreground" />}
-          </button>
-        ))}
-      </div>
-
-      <div className="space-y-1 text-xs">
-        <div className="flex justify-between">
-          <span className="text-muted-foreground">Free collateral</span>
-          <span className="num font-medium">{perp ? `${fixed(perp.withdrawable, 2)} ${unit}` : '—'}</span>
-        </div>
-        {inWallet !== null && (
-          <div className="flex justify-between" title="In your wallet, not yet deposited into the perps account">
-            <span className="text-muted-foreground">In wallet</span>
-            <span className="num">{compact(inWallet)} {unit}</span>
+        }
+      >
+        {(close) => (
+          <div className="space-y-4 text-xs">
+            {/* A token perp takes isolated margin only (its spot oracle must reach no one's cross collateral). */}
+            {market.oracleSource === 'spot' ? (
+              <p className="leading-relaxed text-muted-foreground">This market takes isolated margin only: its price comes from the token&rsquo;s own pools.</p>
+            ) : (
+              <Segment
+                label="Margin mode"
+                fill
+                value={mode}
+                onChange={(m) => setMode(m as typeof mode)}
+                options={[
+                  { value: 'cross', label: <span title="Positions share all of your collateral">Cross</span> },
+                  { value: 'isolated', label: <span title="This position can lose only the margin set aside for it">Isolated</span> },
+                ]}
+              />
+            )}
+            <div>
+              <div className="mb-2 flex items-baseline justify-between">
+                <span className="text-muted-foreground">Leverage</span>
+                <span className="flex items-baseline">
+                  <input aria-label="Leverage" value={lev} onChange={(e) => setLev(digits(e.target.value))} inputMode="decimal" placeholder="1" className="num w-16 bg-transparent text-right text-2xl font-medium tracking-tight outline-none" />
+                  <span className="text-lg text-muted-foreground">×</span>
+                </span>
+              </div>
+              <Slider label="Leverage" min={1} max={maxLev} step={1} marks={[1, Math.round(maxLev / 4), Math.round(maxLev / 2), Math.round((maxLev * 3) / 4), maxLev].filter((v, i, a) => v >= 1 && a.indexOf(v) === i)} value={Number(lev) || 1} onChange={(v) => setLev(String(v))} format={(v) => `${v}×`} />
+              <p className="num mt-1.5 flex justify-between text-[11px] text-muted-foreground">
+                <span>1×</span>
+                <span>{maxLev}× max</span>
+              </p>
+            </div>
+            <p className="leading-relaxed text-muted-foreground">
+              {current ? `On chain now: ${current.leverage}× ${current.mode}.` : effective ? `Not set: the network's default applies, ${round(effective, 2)}× now.` : "Not set: the network's default applies."} More leverage brings the liquidation price closer.
+            </p>
+            <button
+              type="button"
+              disabled={!w.trader || !levChanged || busy !== null}
+              onClick={async () => (await setLeverage()) && close()}
+              className="press h-10 w-full rounded-full bg-foreground text-xs font-semibold text-background disabled:opacity-40"
+            >
+              {busy === 'lev' ? 'Confirm in your wallet' : levChanged ? `Set ${lev}× ${mode}` : 'Set'}
+            </button>
           </div>
         )}
+      </Menu>
+
+      <SideSwitch value={side} onChange={(s) => (setSide(s), setMsg(null))} verbs={VERBS} />
+      <KindTabs value={kind} onChange={(k) => (setKind(k), setMsg(null))} kinds={trading ? ['limit', 'market', 'stop', 'twap'] : ['limit', 'market']} />
+
+      <div className="space-y-1.5 text-xs">
+        <Line k="Free collateral" v={perp ? `${fixed(perp.withdrawable, 2)} ${unit}` : '—'} />
+        {inWallet !== null && dec(inWallet) > 0n && <Line k="In wallet" title="Not yet deposited. An order that needs more margin deposits it in the same step." v={`${compact(inWallet)} ${unit}`} />}
+        {held !== '0' && <Line k="Position" v={`${dec(position!.size) > 0n ? 'Long' : 'Short'} ${fmtSize(held)} ${market.symbol}`} tone={dec(position!.size) > 0n ? 'text-bid' : 'text-ask'} />}
       </div>
 
-      {kind === 'limit' ? (
-        <label className="block">
-          <span className="mb-1.5 flex justify-between text-xs text-muted-foreground">
-            <span>Price</span>
-            <span>{market.quote}</span>
-          </span>
-          <Input value={price} onChange={(e) => setPrice(e.target.value.trim())} inputMode="decimal" className="num h-10 text-right text-sm font-medium" />
-        </label>
-      ) : kind === 'stop' ? (
-        <>
-          <label className="block">
-            <span className="mb-1.5 flex justify-between text-xs text-muted-foreground">
-              <span>Trigger (mark price)</span>
-              <span>{market.quote}</span>
-            </span>
-            <Input value={trigger} onChange={(e) => setTrigger(e.target.value.trim())} inputMode="decimal" placeholder={mark ? fmtPrice(mark, ref) : ''} className="num h-10 text-right text-sm font-medium" />
-          </label>
-          <label className="block">
-            <span className="mb-1.5 flex justify-between text-xs text-muted-foreground">
-              <span>Limit price</span>
-              <span>empty: market</span>
-            </span>
-            <Input value={stopLimit} onChange={(e) => setStopLimit(e.target.value.trim())} inputMode="decimal" placeholder="Market" className="num h-10 text-right text-sm font-medium" />
-          </label>
-          <p className="text-[11px] text-muted-foreground">
-            {stopKind
-              ? `${stopKind === 'sl' ? 'Stop' : 'Take profit'}: ${side === 'buy' ? 'buys' : 'sells'} when the mark ${dec(trigger) > dec(mark ?? '0') ? 'rises' : 'falls'} to ${fmtPrice(trigger, ref)}, ${stopLimit ? `as a limit at ${fmtPrice(stopLimit, ref)}` : 'as a market order at most 10 % through the mark'}.`
-              : 'Fires when the mark price reaches the trigger. Margin is checked when it fires, not now.'}
-          </p>
-        </>
-      ) : kind === 'twap' ? (
-        <>
-          <label className="block">
-            <span className="mb-1.5 flex justify-between text-xs text-muted-foreground">
-              <span>Duration</span>
-              <span>minutes</span>
-            </span>
-            <Input value={minutes} onChange={(e) => setMinutes(e.target.value.replace(/[^0-9.]/g, ''))} inputMode="decimal" className="num h-10 text-right text-sm font-medium" />
-          </label>
-          <p className="text-[11px] text-muted-foreground">
-            {plan
-              ? `${plan.slices} slices, one every ${fixed(String((twapMinutes * 60) / plan.slices), 0)} s, each at most 3 % from the mark; a slice that misses is made up later.`
-              : 'Works the size into the market in equal slices.'}
-          </p>
-        </>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          Fills now against the book up to {execPrice ? fmtPrice(execPrice, ref) : '—'} ({slippage}% past the best {side === 'buy' ? 'ask' : 'bid'}); the rest is cancelled.
-        </p>
-      )}
-      <label className="block">
-        <span className="mb-1.5 flex justify-between text-xs text-muted-foreground">
-          <span>Size</span>
-          <span>{market.symbol}</span>
-        </span>
-        <Input value={size} onChange={(e) => setSize(e.target.value.trim())} inputMode="decimal" placeholder="0.00" className="num h-10 text-right text-sm font-medium" />
-      </label>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={reduceOnly} onChange={(e) => setReduceOnly(e.target.checked)} />
-          Reduce only
-        </label>
-        {trading && (kind === 'limit' || kind === 'market') && !reduceOnly && (
-          <label className="flex items-center gap-2" title="Reduce-only stop-loss and take-profit orders sized to this one; the first to fire cancels the other">
-            <input type="checkbox" checked={withTpSl} onChange={(e) => setWithTpSl(e.target.checked)} />
-            TP / SL
-          </label>
-        )}
-        {trading && resting && (
-          <label className="flex items-center gap-2" title="Matches like any order but shows nothing in the book's depth (its terms are still public on chain)">
-            <input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} />
-            Hidden
-          </label>
-        )}
+      <div key={kind} className="swap-in space-y-2">
+        {kind === 'limit' ? (
+          <Entry
+            label="Price"
+            value={price}
+            onChange={setPrice}
+            unit={market.quote}
+            extra={
+              <span className="flex gap-1">
+                <Quick onClick={() => fromBook(mark)} title="The mark price">
+                  Mark
+                </Quick>
+                <Quick onClick={() => fromBook(side === 'buy' ? book?.bestBid : book?.bestAsk)} title={side === 'buy' ? 'Join the best bid' : 'Join the best ask'}>
+                  {side === 'buy' ? 'Bid' : 'Ask'}
+                </Quick>
+              </span>
+            }
+          />
+        ) : kind === 'stop' ? (
+          <>
+            <Entry label="Trigger (mark price)" value={trigger} onChange={setTrigger} unit={market.quote} placeholder={mark ? fmtPrice(mark, ref) : ''} />
+            <Entry label="Limit price" value={stopLimit} onChange={setStopLimit} unit={market.quote} placeholder="Market" />
+          </>
+        ) : kind === 'twap' ? (
+          <Entry label="Over" value={minutes} onChange={setMinutes} unit="min" />
+        ) : null}
+        <Entry label="Size" value={sizeText} onChange={setSizeText} unit={sizeIn === 'base' ? market.symbol : market.quote} onUnit={isAmount(entry) && dec(entry) > 0n ? flip : undefined} />
       </div>
-      {trading && kind === 'limit' && (
-        <div className="flex flex-wrap items-center gap-1 text-[11px]">
-          {TIFS.map((t) => (
-            <button key={t.id} type="button" title={t.title} onClick={() => setTif(t.id)} className={cn('rounded border px-2 py-0.5', tif === t.id ? 'border-foreground/60 text-foreground' : 'text-muted-foreground hover:text-foreground')}>
-              {t.label}
-            </button>
-          ))}
-          {resting && (
-            <span className="ml-auto flex items-center gap-1 text-muted-foreground" title="Iceberg: show this much at a time; the rest waits hidden behind it">
-              Show
-              <input value={display} onChange={(e) => setDisplay(e.target.value.trim())} inputMode="decimal" placeholder="all" className="num h-6 w-16 rounded border bg-background px-1.5 text-right text-foreground" />
-            </span>
+
+      <ShareSlider percent={share} onChange={setShare} disabled={!w.trader || dec(most) === 0n} side={side} />
+
+      {canAttach && (
+        <div>
+          <Check checked={withTpSl} onChange={setWithTpSl} label="Take profit / Stop loss" title="Reduce-only orders sized to this one; the first to fire cancels the other" />
+          <ProtectFields open={attach} long={side === 'buy'} tp={tp} sl={sl} setTp={setTp} setSl={setSl} entry={entry} size={size} unit={market.quote} against="mark" snap={(n) => gridPrice(round(String(Number(n.toPrecision(12))), 12), market.szDecimals)} />
+        </div>
+      )}
+
+      <Disclosure title="Advanced" summary={advanced || (kind === 'limit' ? 'GTC' : undefined)}>
+        <div className="space-y-3 pb-1">
+          <Check checked={reduceOnly} onChange={setReduceOnly} label="Reduce only" title="Only ever makes a position smaller; never opens or flips one" />
+          {trading && kind === 'limit' && <TifPicker value={tif} onChange={setTif} />}
+          {trading && (
+            <Collapse open={resting} className="space-y-3">
+              <Check checked={hidden} onChange={setHidden} label="Hidden order" title="Matches like any order but shows nothing in the book's depth (its terms are still public on chain)" />
+              <Entry small label="Show at a time" value={display} onChange={setDisplay} unit={market.symbol} placeholder="all" />
+            </Collapse>
           )}
         </div>
-      )}
-      {attach && (
-        <div className="grid grid-cols-2 gap-2">
-          <label className="block">
-            <span className="mb-1 block text-[11px] text-muted-foreground">Take profit</span>
-            <Input value={tp} onChange={(e) => setTp(e.target.value.trim())} inputMode="decimal" placeholder={side === 'buy' ? 'above mark' : 'below mark'} className="num h-9 text-right text-xs" />
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-[11px] text-muted-foreground">Stop loss</span>
-            <Input value={sl} onChange={(e) => setSl(e.target.value.trim())} inputMode="decimal" placeholder={side === 'buy' ? 'below mark' : 'above mark'} className="num h-9 text-right text-xs" />
-          </label>
-        </div>
-      )}
+      </Disclosure>
 
-      <div className="space-y-1.5 rounded-lg border bg-muted/30 p-2.5 text-xs">
+      <Summary>
         <Line k="Order value" v={notional ? `${fixed(notional, 2)} ${market.quote}` : '—'} />
         <Line k="Margin required" v={margin ? `${fixed(margin, 2)} ${unit}` : '—'} />
-        <Line k="Mark / oracle" v={`${fmtPrice(market.markPrice, ref)} / ${fmtPrice(market.oraclePrice, ref)}`} />
-        {account?.fees && (
-          <Line
-            k="Fees (taker / maker)"
-            v={`${(Number(account.fees.taker) * 100).toFixed(3)} % / ${(Number(account.fees.maker) * 100).toFixed(3)} %`}
-          />
+        {kind === 'market' && (
+          <div className="flex items-center justify-between">
+            <Term text={`Fills against the book up to ${execPrice ? fmtPrice(execPrice, ref) : 'its best price'}; the rest is cancelled`}>
+              <span className="text-muted-foreground">Max slippage</span>
+            </Term>
+            <span className="flex items-center gap-1">
+              <input aria-label="Max slippage, percent" value={slippage} onChange={(e) => setSlippage(digits(e.target.value))} inputMode="decimal" className="num w-12 rounded-md border bg-transparent px-1.5 py-0.5 text-right outline-none focus:border-foreground/50" />%
+            </span>
+          </div>
         )}
-      </div>
+        {account?.fees && <Line k="Fees" title="Taker and maker" v={`${(Number(account.fees.taker) * 100).toFixed(3)}% / ${(Number(account.fees.maker) * 100).toFixed(3)}%`} />}
+        {kind === 'stop' && (
+          <p className="leading-relaxed text-muted-foreground">
+            {stopKind
+              ? `${stopKind === 'sl' ? 'Stop' : 'Take profit'}: ${side === 'buy' ? 'buys' : 'sells'} when the mark ${dec(trigger) > dec(mark ?? '0') ? 'rises' : 'falls'} to ${fmtPrice(trigger, ref)}, ${stopLimit ? `as a limit at ${fmtPrice(stopLimit, ref)}` : 'at market, at most 10% through the mark'}.`
+              : 'Fires when the mark price reaches the trigger. Margin is checked when it fires, not now.'}
+          </p>
+        )}
+        {kind === 'twap' && plan && (
+          <p className="leading-relaxed text-muted-foreground">
+            {plan.slices} slices, one every {fixed(String((twapMinutes * 60) / plan.slices), 0)} s, each at most 3% from the mark. A slice that misses is made up later.
+          </p>
+        )}
+      </Summary>
 
-      {!w.trader ? (
-        <ConnectButton className="h-11 w-full" />
-      ) : (
-        <Button
-          onClick={placeOrder}
-          disabled={!!problem || busy !== null || !w.rightNetwork}
-          className={cn('h-11 w-full text-sm font-semibold text-white', side === 'buy' ? 'bg-bid shadow-lg shadow-bid/20 hover:bg-bid/90' : 'bg-ask shadow-lg shadow-ask/20 hover:bg-ask/90')}
-        >
-          {busy === 'order'
-            ? 'Confirm in wallet…'
-            : (problem ??
-              (kind === 'stop'
-                ? `Place ${stopKind === 'sl' ? 'stop' : 'take profit'}: ${side === 'buy' ? 'long' : 'short'} ${market.symbol}`
-                : `${canTopUp ? `Deposit ${fixed(topUp!, 2)} ${unit} and ` : ''}${kind === 'twap' ? 'TWAP ' : ''}${side === 'buy' ? (canTopUp || kind === 'twap' ? 'long' : 'Long') : canTopUp || kind === 'twap' ? 'short' : 'Short'} ${market.symbol}`))}
-        </Button>
-      )}
-      {msg && <p className={cn('rounded-md px-2.5 py-2 text-xs', msg.ok ? 'bg-bid/10 text-bid' : 'bg-ask/10 text-ask')}>{msg.text}</p>}
+      <Submit side={side} problem={problem} busy={busy === 'order'} onClick={() => void placeOrder()}>
+        {kind === 'stop'
+          ? `Place ${stopKind === 'sl' ? 'stop' : 'take profit'}: ${side === 'buy' ? 'long' : 'short'} ${market.symbol}`
+          : `${canTopUp ? `Deposit ${fixed(topUp!, 2)} ${unit} and ` : ''}${kind === 'twap' ? 'TWAP ' : ''}${side === 'buy' ? (canTopUp || kind === 'twap' ? 'long' : 'Long') : canTopUp || kind === 'twap' ? 'short' : 'Short'} ${market.symbol}`}
+      </Submit>
+      <Said msg={msg} />
 
       {w.trader && <CollateralBox account={account} unit={unit} />}
     </div>
@@ -520,46 +506,44 @@ function CollateralBox({ account, unit }: { account: AccountResponse | null; uni
       setBusy(false)
     }
   }
+  // How much of the equity the open positions must keep: at 100 % they are liquidated.
+  const used = perp && dec(perp.equity) > 0n ? Math.min(100, (Number(perp.maintenance_margin) / Number(perp.equity)) * 100) : 0
   return (
-    <div className="mt-auto space-y-2 rounded-lg border p-3 text-xs">
-      <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Perps account</div>
-      <Line k="Equity" v={perp ? `${fixed(perp.equity, 2)} ${unit}` : '—'} />
+    <div className="mt-auto space-y-2 border-t pt-4 text-xs">
+      <div className="flex items-baseline justify-between">
+        <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Perps account</p>
+        <p className="num text-base font-medium">{perp ? `${fixed(perp.equity, 2)} ${unit}` : '—'}</p>
+      </div>
+      {perp && dec(perp.equity) > 0n && (
+        <div title="Maintenance margin as a share of equity. At 100% positions are liquidated.">
+          <div className="h-1 overflow-hidden rounded-full bg-foreground/10">
+            <span className={cn('block h-full rounded-full transition-[width] duration-700 ease-out-expo', used > 80 ? 'bg-ask' : used > 50 ? 'bg-warn' : 'bg-foreground')} style={{ width: `${used}%` }} />
+          </div>
+          <p className="num mt-1 flex justify-between text-[11px] text-muted-foreground">
+            <span>Margin used</span>
+            <span>{used.toFixed(1)}%</span>
+          </p>
+        </div>
+      )}
       <Line k="Collateral" v={perp ? `${fixed(perp.collateral, 2)} ${unit}` : '—'} />
       <Line k="Maintenance margin" v={perp ? `${fixed(perp.maintenance_margin, 2)} ${unit}` : '—'} />
       <Line k="In open orders" v={perp ? `${fixed(perp.open_order_margin, 2)} ${unit}` : '—'} />
-      {inWallet !== null && <Line k="In wallet, to deposit" v={`${fixed(inWallet, 2)} ${unit}`} />}
-      <div className="flex gap-1 pt-1">
-        <span className="relative flex-1">
-          <Input value={amount} onChange={(e) => setAmount(e.target.value.trim())} placeholder={`Amount (${unit})`} className="h-8 pr-11 text-xs" />
-          {inWallet !== null && dec(inWallet) > 0n && (
-            <button
-              type="button"
-              onClick={() => setAmount(round(inWallet, 2, 'down'))}
-              className="absolute inset-y-0 right-2 text-[10px] font-semibold uppercase text-muted-foreground hover:text-foreground"
-            >
-              Max
-            </button>
-          )}
+      <div className="space-y-1.5 pt-1">
+        <span className="field flex h-10 items-center gap-2 px-3">
+          <input aria-label={`Amount of ${unit}`} value={amount} onChange={(e) => setAmount(digits(e.target.value))} inputMode="decimal" placeholder={`Amount (${unit})`} className="num min-w-0 flex-1 bg-transparent text-xs font-medium placeholder:font-normal placeholder:text-muted-foreground" />
+          {inWallet !== null && dec(inWallet) > 0n && <Quick onClick={() => setAmount(round(inWallet, 2, 'down'))}>Max</Quick>}
         </span>
-        <Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => go('PERP_DEPOSIT')}>
-          Deposit
-        </Button>
-        <Button size="sm" variant="outline" className="h-8 text-xs" disabled={busy} onClick={() => go('PERP_WITHDRAW')}>
-          Withdraw
-        </Button>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button type="button" className="press h-9 rounded-full border text-xs font-medium hover:border-foreground/40 disabled:opacity-50" disabled={busy} onClick={() => void go('PERP_DEPOSIT')}>
+            Deposit
+          </button>
+          <button type="button" className="press h-9 rounded-full border text-xs font-medium hover:border-foreground/40 disabled:opacity-50" disabled={busy} onClick={() => void go('PERP_WITHDRAW')}>
+            Withdraw
+          </button>
+        </div>
       </div>
       {msg && <p className="text-muted-foreground">{msg}</p>}
       {perp && !perp.collateral_token && <p className="text-warn">This node has no perps collateral token configured.</p>}
     </div>
   )
 }
-
-function Line({ k, v }: { k: string; v: string }) {
-  return (
-    <div className="flex justify-between">
-      <span className="text-muted-foreground">{k}</span>
-      <span className="num">{v}</span>
-    </div>
-  )
-}
-

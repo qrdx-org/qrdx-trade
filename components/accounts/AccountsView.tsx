@@ -2,15 +2,16 @@
 
 import { Fragment, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ChevronRight, Gauge, Layers, ListOrdered, Plus, Wallet } from 'lucide-react'
+import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ChevronRight, Plus } from 'lucide-react'
+import { Block, Nothing, PageHeader, Pill, Stats, WRAP } from '@/components/motion'
+import { Welcome } from '@/components/chrome/Welcome'
 import { AccountLabel, usdText } from '@/components/accounts/AccountBits'
 import { useAccounts } from '@/components/accounts/AccountsContext'
 import { DeadMansSwitch, FeesAndReferrals, TradingKeys } from '@/components/portfolio/AccountTools'
-import { CopyIcon, Tile } from '@/components/portfolio/Portfolio'
+import { CopyIcon } from '@/components/portfolio/Portfolio'
 import { ExplorerLink } from '@/components/trade/ExplorerLink'
 import { TokenBadge } from '@/components/trade/TokenBadge'
 import { Button } from '@/components/ui/button'
-import { ConnectButton } from '@/components/wallet/ConnectButton'
 import { S } from '@/lib/decimal'
 import { fixed, size as fmtSize, tone } from '@/lib/format'
 import { useFeatures } from '@/lib/hooks/useFeatures'
@@ -45,33 +46,35 @@ export function AccountsView() {
   const unfunded = subs.filter((a) => S.isZero(a.qrdx) && (a.balances.length > 0 || a.spotOrders > 0))
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-8">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Accounts</h1>
-          <p className="mt-1.5 max-w-2xl text-sm text-muted-foreground">
-            Your wallet account and the sub-accounts and vaults it signs for. Each keeps its own balances, margin, orders and positions, so a strategy&apos;s risk stays in its own account.
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => openTransfer()} disabled={!available || subs.length === 0}>
-            <ArrowLeftRight className="mr-1.5 h-4 w-4" /> Transfer
-          </Button>
-          <Button onClick={openCreate} disabled={!available || subs.length >= maxSubaccounts}>
-            <Plus className="mr-1.5 h-4 w-4" /> New sub-account
-          </Button>
-        </div>
-      </header>
-
-      <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Tile icon={Wallet} k="Total value" v={loaded ? usdText(totalUsd) : '—'} sub="All accounts, USD reference prices" />
-        <Tile icon={Layers} k="Sub-accounts" v={loaded ? `${subs.length} / ${maxSubaccounts}` : '—'} sub={subs.length ? `${subs.filter((a) => a.balances.length).length} funded` : 'None yet'} />
-        <Tile icon={Gauge} k="Perps equity" v={loaded ? usdText(perpsUsd) : '—'} sub={`${accounts.reduce((s, a) => s + (a.perp?.positions ?? 0), 0)} open positions`} />
-        <Tile icon={ListOrdered} k="Open orders" v={loaded ? String(openOrders) : '—'} sub="Spot, perps and triggers" />
-      </div>
-
+    <main>
+      <PageHeader
+        eyebrow="Accounts"
+        title={[{ text: 'One wallet,' }, { text: 'separate', serif: true }, { text: 'risk' }]}
+        text="Your wallet account and the sub-accounts and vaults it signs for. Each keeps its own balances, margin, orders and positions, so a strategy’s risk stays in its own account."
+        actions={
+          <>
+            <Pill variant="outline" icon={<ArrowLeftRight />} onClick={() => openTransfer()} disabled={!available || subs.length === 0}>
+              Transfer
+            </Pill>
+            <Pill icon={<Plus />} onClick={openCreate} disabled={!available || subs.length >= maxSubaccounts}>
+              New sub-account
+            </Pill>
+          </>
+        }
+      >
+        <Stats
+          items={[
+            { label: 'Total value', value: loaded ? usdText(totalUsd) : '—', sub: 'All accounts, USD reference prices' },
+            { label: 'Sub-accounts', value: loaded ? String(subs.length) : '—', sub: subs.length ? `${subs.filter((a) => a.balances.length).length} funded, up to ${maxSubaccounts}` : `None yet, up to ${maxSubaccounts}` },
+            { label: 'Perps equity', value: loaded ? usdText(perpsUsd) : '—', sub: `${accounts.reduce((s, a) => s + (a.perp?.positions ?? 0), 0)} open positions` },
+            { label: 'Open orders', value: loaded ? String(openOrders) : '—', sub: 'Spot, perps and triggers' },
+          ]}
+        />
+      </PageHeader>
+      <div className={WRAP}>
       {unfunded.length > 0 && (
-        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm">
+
+        <div className="mt-8 flex flex-wrap items-center gap-3 rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm">
           <AlertTriangle className="h-4 w-4 shrink-0 text-warn" />
           <span className="flex-1">
             {unfunded.length === 1 ? `${accountName(unfunded[0])} holds funds but no QRDX` : `${unfunded.length} sub-accounts hold funds but no QRDX`}. A sub-account pays its own gas, so it cannot trade until it has some.
@@ -82,8 +85,8 @@ export function AccountsView() {
         </div>
       )}
 
-      <section className="mt-4 overflow-hidden rounded-xl border bg-card">
-        <div className="hidden grid-cols-[minmax(0,2fr)_100px_minmax(0,1.5fr)_120px_64px_320px] gap-4 border-b px-4 py-2.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground lg:grid">
+      <section className="mt-10 overflow-hidden rounded-xl border bg-card">
+        <div className="hidden grid-cols-[minmax(0,1fr)_90px_minmax(0,0.8fr)_110px_60px_272px] gap-4 border-b px-4 py-2.5 font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground lg:grid">
           <span>Account</span>
           <span className="text-right">Value</span>
           <span>Holdings</span>
@@ -94,7 +97,7 @@ export function AccountsView() {
         {!loaded ? (
           <div className="space-y-2 p-4">
             {[0, 1, 2].map((i) => (
-              <div key={i} className="h-12 animate-pulse rounded-md bg-muted/50" />
+              <div key={i} className="h-12 sheen rounded-md" />
             ))}
           </div>
         ) : (
@@ -106,23 +109,27 @@ export function AccountsView() {
           ))
         )}
         {loaded && subs.length === 0 && (
-          <div className="flex flex-col items-center gap-2 border-t px-4 py-8 text-center">
-            <Layers className="h-5 w-5 text-muted-foreground" />
-            <p className="text-sm font-medium">No sub-accounts yet</p>
-            <p className="max-w-md text-xs text-muted-foreground">Create one to trade a strategy with its own margin: a loss there cannot touch the rest of your funds. You can create up to {maxSubaccounts}.</p>
-            <Button size="sm" className="mt-1" onClick={openCreate}>
-              <Plus className="mr-1 h-3.5 w-3.5" /> New sub-account
-            </Button>
-          </div>
+          <Nothing
+            title="No sub-accounts yet"
+            className="border-t"
+            action={
+              <Pill icon={<Plus />} onClick={openCreate}>
+                New sub-account
+              </Pill>
+            }
+          >
+            Create one to trade a strategy with its own margin: a loss there cannot touch the rest of your funds. You can create up to {maxSubaccounts}.
+          </Nothing>
         )}
       </section>
 
-      <h2 className="mt-10 text-lg font-semibold tracking-tight">Settings</h2>
-      <p className="mt-0.5 text-sm text-muted-foreground">For the wallet account and everything it signs for.</p>
-      <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <FeesAndReferrals />
-        <TradingKeys />
-        <DeadMansSwitch />
+      <Block label="Settings" right="For the wallet account and everything it signs for">
+        <div className="mt-5 grid gap-4 lg:grid-cols-3">
+          <FeesAndReferrals />
+          <TradingKeys />
+          <DeadMansSwitch />
+        </div>
+      </Block>
       </div>
     </main>
   )
@@ -138,13 +145,13 @@ function AccountRow({ account: a, usd, open, onToggle }: { account: AccountSumma
   return (
     <div
       className={cn(
-        'grid cursor-pointer grid-cols-[1fr_auto] items-center gap-x-4 gap-y-3 border-b px-4 py-3 transition-colors last:border-b-0 hover:bg-muted/40 lg:grid-cols-[minmax(0,2fr)_100px_minmax(0,1.5fr)_120px_64px_320px]',
-        open && 'bg-muted/40'
+        'grid cursor-pointer grid-cols-[1fr_auto] items-center gap-x-4 gap-y-3 border-b px-4 py-3 transition-colors last:border-b-0 hover:bg-foreground/[0.04] lg:grid-cols-[minmax(0,1fr)_90px_minmax(0,0.8fr)_110px_60px_272px]',
+        open && 'bg-foreground/[0.04]'
       )}
       onClick={onToggle}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+        <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-500 ease-out-expo', open && 'rotate-90')} />
         <AccountLabel account={a} address />
         {active && <span className="hidden shrink-0 rounded-full bg-foreground px-1.5 py-0.5 text-[10px] font-medium text-background sm:inline">Trading</span>}
       </div>
@@ -208,7 +215,7 @@ function AccountDetail({ account: a }: { account: AccountSummary }) {
   const w = useWallet()
   const router = useRouter()
   return (
-    <div className="grid gap-4 border-b bg-muted/20 px-4 py-4 text-xs lg:grid-cols-[2fr_1fr]">
+    <div className="grid gap-4 border-b bg-foreground/[0.02] px-4 py-4 text-xs lg:grid-cols-[2fr_1fr]">
       <div className="min-w-0">
         <div className="mb-2 font-medium text-muted-foreground">Balances</div>
         {a.balances.length === 0 ? (
@@ -272,40 +279,23 @@ function AccountDetail({ account: a }: { account: AccountSummary }) {
 
 function Notice({ title, text }: { title: string; text: string }) {
   return (
-    <main className="mx-auto max-w-xl px-4 py-20 text-center">
-      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-      <p className="mt-2 text-sm text-muted-foreground">{text}</p>
+    <main>
+      <PageHeader eyebrow="Accounts" title={[{ text: title }]} text={text} />
     </main>
   )
 }
 
 function Disconnected() {
   return (
-    <main className="hero-glow">
-      <div className="mx-auto max-w-3xl px-4 py-20 text-center">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border bg-card shadow-sm">
-          <Layers className="h-6 w-6 text-primary" />
-        </div>
-        <h1 className="mt-5 text-3xl font-semibold tracking-tight">Accounts</h1>
-        <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">
-          Connect the QRDX Wallet to manage its sub-accounts: separate balances and margin for each strategy, all signed for by the one wallet.
-        </p>
-        <div className="mt-6 flex justify-center">
-          <ConnectButton className="h-10 px-6" />
-        </div>
-        <div className="mt-12 grid gap-3 text-left sm:grid-cols-3">
-          {[
-            ['Isolated risk', 'A liquidation in one sub-account cannot touch the funds in another.'],
-            ['One wallet', 'Up to 20 sub-accounts, all signed for by the same key. No new seed phrase.'],
-            ['Instant transfers', 'Move any asset between them on chain, from one dialog.'],
-          ].map(([t, d]) => (
-            <div key={t} className="rounded-xl border bg-card p-4">
-              <div className="text-sm font-semibold">{t}</div>
-              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{d}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-    </main>
+    <Welcome
+      eyebrow="Accounts"
+      title={[{ text: 'One wallet,' }, { text: 'separate', serif: true }, { text: 'risk' }]}
+      text="Connect the QRDX Wallet to manage its sub-accounts: separate balances and margin for each strategy, all signed for by the one wallet."
+      points={[
+        ['Isolated risk', 'A liquidation in one sub-account cannot touch the funds in another.'],
+        ['One wallet', 'Up to 20 sub-accounts, all signed for by the same key. No new seed phrase.'],
+        ['Instant transfers', 'Move any asset between them on chain, from one dialog.'],
+      ]}
+    />
   )
 }

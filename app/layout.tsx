@@ -1,4 +1,4 @@
-import { Geist, Geist_Mono } from 'next/font/google'
+import { Geist, Geist_Mono, Instrument_Serif } from 'next/font/google'
 import './globals.css'
 import { ThemeProvider } from '@/components/theme-provider'
 import { WalletProvider } from '@/lib/wallet/WalletContext'
@@ -8,6 +8,7 @@ import type { Metadata } from 'next'
 
 const sans = Geist({ subsets: ['latin'], variable: '--font-geist' })
 const mono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' })
+const serif = Instrument_Serif({ subsets: ['latin'], weight: '400', style: 'italic', variable: '--font-instrument' })
 
 export const metadata: Metadata = {
   title: 'QRDX Trade',
@@ -58,7 +59,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${sans.className} ${sans.variable} ${mono.variable}`}>
+      <body className={`${sans.className} ${sans.variable} ${mono.variable} ${serif.variable}`}>
         <StaleBuildGuard />
         <ThemeProvider
           attribute="class"

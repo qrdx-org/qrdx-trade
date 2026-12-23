@@ -113,22 +113,23 @@ is configured that way.
 
 ## 3. Trading page layout
 
-Modelled on Hyperliquid: one dense screen, no page scroll on desktop. Panels
-are cards on a darker canvas.
+Modelled on Hyperliquid, in qrdx.org's type and motion: one dense screen, no page scroll on
+desktop. `components/terminal/Terminal.tsx` lays it out: panels divided by hairlines, the dividers
+drag (sizes are kept per browser), the dock collapses, and the chart can take the whole screen.
 
 ```
-┌ nav: Q Trade · Perps · Swap · Pools · Launch · Portfolio   [Search ⌘K] network · theme · wallet ┐
+┌ nav: Spot · Perps · Swap · Portfolio · Earn ▾ · Discover ▾   [Search ⌘K] network · theme · wallet ┐
 ├ ticker: starred, then most-traded markets · NEW community coins · perps · USD index (labelled) ┤
 ├ header: ☆ [QRDX/BTC ▾]  price (flashes on change) ≈ $  │ 24h Δ · vol · USD · index · bid/ask · fees ┤
 ├──────────────────────────────────────┬──────────────────────┬─────────────────────┤
-│ chart: 1m…1d · candles | line · OHLC │ Order book | Trades  │ order form          │
-│  legend · pair watermark             │  both / bids / asks  │  Buy | Sell         │
+│ chart: 1m…1d, tick bars · indicators │ Order book | Trades  │ order form          │
+│  scripts · drawings · trade lines    │  both / bids / asks  │  Buy | Sell         │
 │  market history (trades or recorded  │  rows fit the panel  │  Limit | Market     │
 │  pool prices), else the labelled     │  mid ↑↓ · spread     │  bid/mid/ask, %     │
 │  reference index                     │  click a level →     │  your balances      │
 │                                      │  fills the price     │  (frosted behind a  │
 ├──────────────────────────────────────┴──────────────────────┤   wallet gate when  │
-│ Balances · Open orders · Transactions · Info (tokens, pools) │   not connected)    │
+│ Positions · Open orders · TP / SL · Balances · Scripts · Info │   not connected)    │
 ├──────────────────────────────────────────────────────────────┴─────────────────────┤
 │ status: ● Operational · ms · network · chain · #height · seen Xs ago   API · Docs · Explorer │
 └──────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -136,7 +137,8 @@ are cards on a darker canvas.
 
 - **Wallet gate** (`TradeGate`): without a wallet, or on the wrong network, the
   order form stays visible but blurred and inert under a card that connects or
-  switches. The launch form uses the same gate.
+  switches. The launch, collection and perps-listing forms use the same gate (`page`: a long form
+  fades out under the card).
 - **Favorites** (`lib/hooks/useFavorites.ts`) are per browser; they lead the
   ticker and have their own tab in the market search.
 - **Status bar** reads `/api/{v}/status` (`/get_status`, which the node does not
@@ -151,7 +153,44 @@ are cards on a darker canvas.
 Phones get one panel at a time (Chart · Order book · Trades), then the form
 and the account panel below.
 
-Behaviour that follows from the chain:
+### Trading from the chart
+
+`components/chart/Chart.tsx` draws the candles (lightweight-charts); everything you can act on is HTML
+over it, placed with the chart's own scales (`useChartFrame.ts`).
+
+- **Trade lines** (`TradeLines.tsx`): the position (or a spot holding with its average cost), its
+  liquidation price, take profits, stop losses, resting orders, and the order being written in the
+  form. Each says what it means in money: a TP or SL shows the profit or loss it would realize, and
+  the figure moves as the line is dragged. The arithmetic is in `lib/chart/levels.ts`, on decimal strings.
+- **Dragging** a line asks the wallet for one change when it is let go, never while it moves: perps
+  `PERP_MODIFY`; a spot limit `MODIFY_ORDER`; a spot TP/SL has no modify on the node, so a `BATCH` of
+  `CANCEL_ORDER` + `PLACE_ORDER`, all or nothing, for the size it already had. A price on the side the
+  node would refuse (a long's stop above the mark) is refused before anything is sent. The line then
+  reads *Confirm in wallet*, *On its way*, and settles when the account shows the change.
+- **Pulling a TP or SL** out of a position or a new order's entry adds one. Clicking a level types it
+  as a price, a percentage or an amount; Close on the position takes a share of it.
+- **What a page can do** is a `ChartTrading` (`chart/types.ts`), built by
+  `trade/trading/usePerpTrading.ts` and `useSpotTrading.ts`; the chart itself knows no market type.
+- **An OCO's target**: `perp_getTriggers` reports its stop but not its `tp_price`, so the site shows
+  the target only for an OCO placed from this browser (`lib/oco.ts`), or once a node reports it.
+- **The order form's draft** (`trade/ticket/store.tsx`) is shared: the book, the chart and a script
+  can fill the form in; only the form sends.
+- **Wicks far outside the bodies** are left off the automatic scale and counted in a button that
+  brings them back (`withoutSpikes`); no candle is changed or hidden.
+
+### Indicators, drawings and scripts
+
+Indicators are in `lib/chart/indicators.ts`, drawings in `lib/chart/drawings.ts` (kept per market and
+browser). **QRDX Script** (`lib/script`) is a small language for a trader's own indicators, alerts and
+strategies: `lang.ts` parses it, `run.ts` runs it bar by bar, `worker.ts` keeps it off the main thread
+with a step limit. It has no access to the page, the network or the wallet.
+
+A strategy's backtest fills at the next bar's open, less slippage and fees, and a bar that reaches
+both stop and target counts as the stop. A live signal is shown, can raise an alert, and can be
+copied into the order form. **A script never places an order**: every order is sent from the form and
+signed in the wallet. Keep it that way.
+
+### Behaviour that follows from the chain
 
 - **A block every 250 ms** (one a slot; the chain spec's `SLOT_DURATION_MS`). A
   submitted order is *pending* until a block includes it, usually within a second. The Pending tab tracks each transaction hash and checks
@@ -215,6 +254,14 @@ Rules for what the site signs (`lib/orders.ts`, the order forms):
   quote. The form will not submit until the quote matches the current input.
 - **Deadlines** are block time + 30 minutes, generous because blocks are
   minutes apart.
+
+### Content pages
+
+Every page outside the terminals is built from `components/motion/page.tsx`: `PageHeader` (one or two
+words in the serif), `Stats`, `Block`, `Pill`, `Nothing` (an empty state), `Feature`; `chrome/Welcome.tsx`
+is a wallet's page before one is connected. Controls are in `components/motion/controls.tsx`, over the
+React Bits components in `components/reactbits` (their licence is in its README: fine in this site, not
+to be republished as components). Animation stops under reduced motion.
 
 ## 4. Wallet integration
 
@@ -384,9 +431,14 @@ app/
   analytics/ partner/ wallets/          older pages, still sample data (banner says so)
 components/
   AppNav.tsx                            nav, network badge, wrong-network banner
-  trade/                                MarketSelector, OrderBookPanel, TradesPanel, PriceChart,
+  trade/                                MarketSelector, OrderBookPanel, DepthChart, TradesPanel,
                                         SpotOrderForm, PerpOrderForm, PerpTables, AccountPanel,
-                                        SpotTradeView, PerpTradeView, MarketsTable, TokenBadge
+                                        SpotTradeView, PerpTradeView, MarketsTable, TokenBadge;
+                                        ticket/ (the form's shared draft), trading/ (what a chart may do)
+  terminal/Terminal.tsx                 the trading screen's panels, dividers and dock
+  chart/                                Chart, toolbar, trade lines, drawings, scripts
+  motion/  reactbits/                   type, controls and page parts in qrdx.org's style
+  notify/                               toasts, and one for each transaction's progress
   swap/SwapCard.tsx  pools/PoolsList.tsx  pools/PoolDetail.tsx  pools/CreatePool.tsx
   launch/LaunchForm.tsx  launch/LaunchFeed.tsx  portfolio/Portfolio.tsx
   routing/NetworkRedirect.tsx           redirects that depend on the network shown
@@ -398,6 +450,9 @@ lib/
   decimal.ts                            exact 18-place decimal arithmetic on strings
   pairs.ts                              canonical pair ↔ URL orientation, book inversion
   orders.ts                             order parameters in node terms
+  chart/                                indicators, line arithmetic, drawings, the chart's colours
+  script/                               QRDX Script: parser, runner, examples, worker
+  oco.ts                                targets of OCO orders placed from this browser
   format.ts  types.ts
   hooks/useApi.ts                       polling reads of /api/v1
   hooks/useNodeStream.ts                the node's WebSocket stream: per-market and per-account refresh signals, live height

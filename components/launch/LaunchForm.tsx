@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, Circle, Copy, Loader2, XCircle } from 'lucide-react'
+import { Segment } from '@/components/motion'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { dec, round, str } from '@/lib/decimal'
@@ -423,7 +424,7 @@ export function LaunchForm({ existingToken, onLaunched }: { existingToken?: stri
     <Panel>
       {kind === 'market' ? (
         <>
-          <h2 className="text-base font-semibold">Start a market for {tokenSymbol || 'a token'}</h2>
+          <h2 className="text-[17px] font-medium tracking-[-0.02em]">Start a market for {tokenSymbol || 'a token'}</h2>
           <p className="mt-1 text-xs text-muted-foreground">
             A pool for an existing token and a launch curve holding your {tokenSymbol || 'tokens'}. On {network.name}.{' '}
             <Link href="/launch" className="underline">Create a new coin instead</Link>
@@ -446,25 +447,22 @@ export function LaunchForm({ existingToken, onLaunched }: { existingToken?: stri
         </>
       ) : (
         <>
-          <h2 className="text-base font-semibold">Create a coin</h2>
-          <div className="mt-3 grid grid-cols-2 rounded-md bg-muted p-0.5 text-xs">
-            {(
-              [
-                ['launch', 'Coin + market'],
-                ['token', 'Token only'],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                onClick={() => setChoice(k)}
-                disabled={k === 'launch' && (noQuotes || !!untradable)}
-                className={cn('rounded py-1.5', kind === k ? 'bg-background font-medium shadow-sm' : 'text-muted-foreground', k === 'launch' && (noQuotes || untradable) && 'opacity-40')}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <p className="mt-2 text-xs text-muted-foreground">
+          <h2 className="text-[17px] font-medium tracking-[-0.02em]">Create a coin</h2>
+          {!noQuotes && !untradable && (
+            <div className="mt-4">
+              <Segment
+                fill
+                label="What to create"
+                value={kind}
+                onChange={(v) => setChoice(v as typeof choice)}
+                options={[
+                  { value: 'launch', label: 'Coin and market' },
+                  { value: 'token', label: 'Token only' },
+                ]}
+              />
+            </div>
+          )}
+          <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
             {kind === 'launch'
               ? `A token, its pool, and a launch curve holding the supply, so it can be bought from the first block. On ${network.name}.`
               : untradable
@@ -493,7 +491,7 @@ export function LaunchForm({ existingToken, onLaunched }: { existingToken?: stri
               <Input value={supply} onChange={(e) => setSupply(e.target.value.trim())} inputMode="decimal" className="tabular" />
             </Field>
             <Field label="Minting">
-              <div className="grid grid-cols-3 gap-1">
+              <div className="grid grid-cols-3 gap-1.5">
                 {(
                   [
                     ['none', 'Fixed supply'],
@@ -501,7 +499,7 @@ export function LaunchForm({ existingToken, onLaunched }: { existingToken?: stri
                     ['other', 'Another address'],
                   ] as const
                 ).map(([k, label]) => (
-                  <button key={k} onClick={() => setMintMode(k)} className={cn('rounded border py-1 text-xs', mintMode === k ? 'border-primary bg-accent' : 'text-muted-foreground')}>
+                  <button key={k} onClick={() => setMintMode(k)} className={cn('press rounded-lg border py-2 text-xs', mintMode === k ? 'border-foreground font-medium text-foreground' : 'text-muted-foreground hover:border-foreground/30 hover:text-foreground')}>
                     {label}
                   </button>
                 ))}
@@ -527,9 +525,9 @@ export function LaunchForm({ existingToken, onLaunched }: { existingToken?: stri
         {withMarket && (
           <>
             <Field label="Trades against">
-              <div className="flex flex-wrap gap-1">
+              <div className="flex flex-wrap gap-1.5">
                 {quotes.map((q) => (
-                  <button key={q.segment} onClick={() => setQuoteSeg(q.segment)} className={cn('rounded border px-2 py-1 text-xs', quoteSeg === q.segment ? 'border-primary bg-accent' : 'text-muted-foreground')}>
+                  <button key={q.segment} onClick={() => setQuoteSeg(q.segment)} className={cn('press px-3 rounded-lg border py-2 text-xs', quoteSeg === q.segment ? 'border-foreground font-medium text-foreground' : 'text-muted-foreground hover:border-foreground/30 hover:text-foreground')}>
                     {q.symbol}
                   </button>
                 ))}
@@ -539,9 +537,9 @@ export function LaunchForm({ existingToken, onLaunched }: { existingToken?: stri
               <Input value={startCap} onChange={(e) => setStartCap(e.target.value.trim())} inputMode="decimal" className="tabular" />
             </Field>
             <Field label="Curve ends at" hint="Market cap when the curve's last token is bought.">
-              <div className="flex gap-1">
+              <div className="flex gap-1.5">
                 {[10, 100, 1000].map((m) => (
-                  <button key={m} onClick={() => setMultiple(m)} className={cn('flex-1 rounded border py-1 text-xs', multiple === m ? 'border-primary bg-accent' : 'text-muted-foreground')}>
+                  <button key={m} onClick={() => setMultiple(m)} className={cn('press flex-1 rounded-lg border py-2 text-xs', multiple === m ? 'border-foreground font-medium text-foreground' : 'text-muted-foreground hover:border-foreground/30 hover:text-foreground')}>
                     {m}× start
                   </button>
                 ))}
@@ -564,14 +562,14 @@ export function LaunchForm({ existingToken, onLaunched }: { existingToken?: stri
             <details className="text-xs">
               <summary className="cursor-pointer text-muted-foreground">Pool settings</summary>
               <div className="mt-2 space-y-2">
-                <div className="flex gap-1">
+                <div className="flex gap-1.5">
                   {FEE_TIERS.map((f) => (
-                    <button key={f.tier} onClick={() => setFeeTier(f.tier)} className={cn('flex-1 rounded border py-1', feeTier === f.tier ? 'border-primary bg-accent' : 'text-muted-foreground')}>
+                    <button key={f.tier} onClick={() => setFeeTier(f.tier)} className={cn('press flex-1 rounded-lg border py-2 text-xs', feeTier === f.tier ? 'border-foreground font-medium text-foreground' : 'text-muted-foreground hover:border-foreground/30 hover:text-foreground')}>
                       {f.rate} fee
                     </button>
                   ))}
                 </div>
-                <p className="text-muted-foreground">70 % of the fee goes to the pool&apos;s liquidity, which is your curve until others add theirs.</p>
+                <p className="text-muted-foreground">70% of the fee goes to the pool&apos;s liquidity, which is your curve until others add theirs.</p>
               </div>
             </details>
             {takenPool && (
@@ -582,10 +580,10 @@ export function LaunchForm({ existingToken, onLaunched }: { existingToken?: stri
             <Field label="Pool cost">
               <div className="space-y-1">
                 {poolCosts.map((p) => (
-                  <label key={p.type} className={cn('flex cursor-pointer gap-2 rounded border p-2 text-xs', poolType === p.type && 'border-primary bg-accent/50')}>
-                    <input type="radio" checked={poolType === p.type} onChange={() => setPoolType(p.type)} />
+                  <label key={p.type} className={cn('flex cursor-pointer gap-3 rounded-lg border p-3 text-xs transition-colors hover:border-foreground/30', poolType === p.type && 'border-foreground')}>
+                    <input type="radio" className="mt-0.5 accent-[hsl(var(--foreground))]" checked={poolType === p.type} onChange={() => setPoolType(p.type)} />
                     <span>
-                      <b>{p.label}</b>
+                      <span className="font-medium">{p.label}</span>
                       <span className="block text-muted-foreground">{p.detail}</span>
                     </span>
                   </label>
@@ -596,7 +594,7 @@ export function LaunchForm({ existingToken, onLaunched }: { existingToken?: stri
         )}
       </div>
 
-      <div className="mt-4 space-y-1 rounded-md bg-muted/40 p-2 text-xs">
+      <div className="mt-5 space-y-2 border-y py-3 text-xs">
         {withMarket && <Line k="Start price" v={curvePreview ? `about ${fmtPrice(String(curvePreview.startPrice))} ${quote?.symbol}` : '—'} />}
         {withMarket && <Line k="Curve ends at" v={curvePreview ? `about ${fmtPrice(String(curvePreview.endPrice))} ${quote?.symbol}` : '—'} />}
         <Line k="You pay" v={withMarket ? (cost.qrdx ? `${Number(cost.qrdx).toLocaleString()} QRDX + gas` : '—') : 'gas only (~0.0001 QRDX)'} />
@@ -604,13 +602,13 @@ export function LaunchForm({ existingToken, onLaunched }: { existingToken?: stri
         <Line k="Approvals" v={kind === 'launch' ? '2 now, 1 after the next block' : kind === 'market' ? '1 now, 1 after the next block' : '1'} />
       </div>
 
-      <Button className="mt-4 w-full" disabled={!!problem || busy || !w.rightNetwork} onClick={start}>
+      <Button className="mt-5 h-12 w-full text-[15px]" disabled={!!problem || busy || !w.rightNetwork} onClick={start}>
         {busy
           ? 'Confirm in wallet…'
           : problem ?? (kind === 'launch' ? `Launch ${tokenSymbol || 'coin'}` : kind === 'token' ? `Create ${tokenSymbol || 'token'}` : `Start ${tokenSymbol} market`)}
       </Button>
       {msg && <p className="mt-2 text-xs text-ask">{msg}</p>}
-      <p className="mt-2 text-[10px] leading-snug text-muted-foreground">
+      <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
         {kind === 'market'
           ? 'The curve is ordinary pool liquidity in your name; you can withdraw it from the pool page, and buyers can see that you can.'
           : (powers.length
@@ -660,7 +658,7 @@ function LaunchProgress({
   const tokenOnlyDone = job.kind === 'token' && s === 'done'
   return (
     <Panel>
-      <h2 className="text-base font-semibold">
+      <h2 className="text-[17px] font-medium tracking-[-0.02em]">
         {s === 'done' ? (job.kind === 'token' ? 'Created' : job.kind === 'market' ? 'Market started for' : 'Launched') : job.kind === 'market' ? 'Starting a market for' : 'Creating'}{' '}
         {job.name}{' '}
         <span className="text-muted-foreground">({job.symbol})</span>
@@ -681,7 +679,7 @@ function LaunchProgress({
             {x.state === 'done' ? (
               <CheckCircle2 className="h-4 w-4 text-bid" />
             ) : x.state === 'active' ? (
-              <Loader2 className="h-4 w-4 animate-spin text-primary" />
+              <Loader2 className="h-4 w-4 animate-spin" />
             ) : x.state === 'failed' ? (
               <XCircle className="h-4 w-4 text-ask" />
             ) : (
@@ -693,13 +691,13 @@ function LaunchProgress({
       </ol>
       {(s === 'waiting-pool' || s === 'waiting-token') && <p className="mt-3 text-xs text-muted-foreground">Waiting for the next block (about 3 minutes on QRDX).</p>}
       {s === 'ready-curve' && (
-        <Button className="mt-4 w-full" disabled={busy} onClick={onDeposit}>
+        <Button className="mt-5 h-12 w-full text-[15px]" disabled={busy} onClick={onDeposit}>
           {busy ? 'Confirm in wallet…' : `Deposit ${compact(job.curveAmount ?? '0')} ${job.symbol} on the curve`}
         </Button>
       )}
       {s === 'waiting-curve' && <p className="mt-3 text-xs text-muted-foreground">Depositing: waiting for the next block.</p>}
       {s === 'done' && path && (
-        <Button className="mt-4 w-full" asChild>
+        <Button className="mt-5 h-12 w-full text-[15px]" asChild>
           <Link href={path}>Trade {job.symbol}</Link>
         </Button>
       )}
@@ -737,7 +735,7 @@ function Pcts({ options, onPick }: { options: number[]; onPick: (pct: number) =>
   return (
     <div className="mt-1 flex gap-1">
       {options.map((p) => (
-        <button key={p} type="button" onClick={() => onPick(p)} className="flex-1 rounded border py-0.5 text-[11px] text-muted-foreground hover:bg-accent">
+        <button key={p} type="button" onClick={() => onPick(p)} className="flex-1 rounded border py-0.5 text-[11px] text-muted-foreground hover:bg-foreground/[0.04]">
           {p}%
         </button>
       ))}
@@ -746,13 +744,13 @@ function Pcts({ options, onPick }: { options: number[]; onPick: (pct: number) =>
 }
 
 function Panel({ children }: { children: React.ReactNode }) {
-  return <section className="rounded-xl border bg-card p-4">{children}</section>
+  return <section className="rounded-xl border bg-card p-5">{children}</section>
 }
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="mb-1 text-xs text-muted-foreground">{label}</div>
+      <div className="mb-1.5 text-xs text-muted-foreground">{label}</div>
       {children}
       {hint && <div className="mt-1 text-[11px] text-muted-foreground">{hint}</div>}
     </div>

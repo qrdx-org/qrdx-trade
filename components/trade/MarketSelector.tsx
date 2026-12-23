@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronDown, Plus, Search, Star } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { LineTabs } from '@/components/motion'
 import { PairBadge, TokenBadge } from '@/components/trade/TokenBadge'
 import { isTokenAddress } from '@/lib/assets'
 import { useNodeStream } from '@/lib/hooks/useNodeStream'
@@ -39,7 +40,7 @@ export function MarketSearch() {
   }, [])
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent hideClose className="top-[12vh] max-w-2xl translate-y-0 gap-0 overflow-hidden p-0 data-[state=open]:slide-in-from-top-[10vh]">
+      <DialogContent hideClose className="top-[12vh] max-w-2xl translate-y-0 gap-0 overflow-hidden rounded-2xl border-foreground/10 p-0 data-[state=open]:slide-in-from-top-[10vh]">
         <DialogTitle className="sr-only">Search markets</DialogTitle>
         {open && <MarketList onPick={() => setOpen(false)} autoFocus />}
       </DialogContent>
@@ -50,12 +51,12 @@ export function MarketSearch() {
 /** The pair button in a market header: opens the market search. */
 export function MarketSelector({ label, sub, children }: { label: string; sub?: React.ReactNode; children?: React.ReactNode }) {
   return (
-    <button onClick={openMarketSearch} className="group flex items-center gap-3 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-accent">
+    <button onClick={openMarketSearch} className="press group flex items-center gap-3 rounded-lg px-1.5 py-1 text-left hover:bg-foreground/[0.05]">
       {children}
       <span className="leading-tight">
-        <span className="flex items-center gap-1 text-lg font-semibold tracking-tight">
+        <span className="flex items-center gap-1 text-lg font-medium tracking-[-0.02em]">
           {label}
-          <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-hover:translate-y-0.5" />
+          <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform duration-500 ease-out-expo group-hover:translate-y-0.5" />
         </span>
         {sub && <span className="block text-xs text-muted-foreground">{sub}</span>}
       </span>
@@ -162,38 +163,31 @@ export function MarketList({ onPick, dense = true, autoFocus }: { onPick?: () =>
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Search by symbol, name or token address"
-          className="h-12 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+          className="h-14 w-full bg-transparent text-[15px] outline-none placeholder:text-muted-foreground"
         />
-        {dense && <kbd className="rounded border px-1.5 text-[10px] text-muted-foreground">Esc</kbd>}
+        {dense && <kbd className="font-mono text-[10px] text-muted-foreground">Esc</kbd>}
       </div>
-      <div className="flex gap-1 border-b px-3 py-2 text-xs">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setTab(t.id)}
-            className={cn(
-              'flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors',
-              tab === t.id ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            {t.id === 'favorites' && <Star className={cn('h-3 w-3', tab === t.id && 'fill-warn text-warn')} />}
-            {t.label}
-          </button>
-        ))}
+      <div className="h-10 shrink-0 border-b px-1">
+        <LineTabs
+          label="Kind of market"
+          value={tab}
+          onChange={(t) => setTab(t as Tab)}
+          tabs={TABS.map((t) => (t.id === 'favorites' ? { id: t.id, label: <Star className={cn('h-3.5 w-3.5', tab === t.id && 'fill-warn text-warn')} aria-label="Favorites" /> } : t))}
+        />
       </div>
       {tab === 'perps' && slot === 'test' && (
-        <button onClick={() => go('/perps/new')} className="flex items-center gap-2 border-b px-4 py-2.5 text-left text-sm hover:bg-accent">
+        <button onClick={() => go('/perps/new')} className="flex items-center gap-2 border-b px-4 py-2.5 text-left text-sm transition-colors hover:bg-foreground/[0.05]">
           <Plus className="h-4 w-4 text-muted-foreground" />
           List a token perpetual
-          <span className="ml-auto rounded-sm bg-warn/15 px-1.5 text-[10px] font-semibold uppercase tracking-wide text-warn">Testnet</span>
+          <span className="ml-auto font-mono text-[10px] uppercase tracking-[0.12em] text-warn">Testnet</span>
         </button>
       )}
       {isTokenAddress(q.trim()) && tab !== 'perps' && (
-        <button onClick={() => go(`/trade/${q.trim().toLowerCase()}`)} className="border-b px-4 py-2.5 text-left text-sm hover:bg-accent">
+        <button onClick={() => go(`/trade/${q.trim().toLowerCase()}`)} className="border-b px-4 py-2.5 text-left text-sm transition-colors hover:bg-foreground/[0.05]">
           Open token <span className="font-mono text-xs">{q.trim()}</span>
         </button>
       )}
-      <div className={cn('grid gap-x-4 px-4 py-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground', cols)}>
+      <div className={cn('grid gap-x-4 px-4 pb-2 pt-3 font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground', cols)}>
         <span />
         <span>Market</span>
         <span className="text-right">Price</span>
@@ -215,10 +209,10 @@ export function MarketList({ onPick, dense = true, autoFocus }: { onPick?: () =>
               <>
                 {tab === 'new' ? 'No community coins' : tab === 'spot' ? 'No spot markets' : 'No markets'} on {network.name} yet.
                 <span className="mt-3 flex justify-center gap-2">
-                  <button onClick={() => go('/launch')} className="rounded-md border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent">
+                  <button onClick={() => go('/launch')} className="press h-8 rounded-full border px-4 text-xs font-medium text-foreground hover:border-foreground/40">
                     Launch a coin
                   </button>
-                  <button onClick={() => go('/pools/new')} className="rounded-md border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent">
+                  <button onClick={() => go('/pools/new')} className="press h-8 rounded-full border px-4 text-xs font-medium text-foreground hover:border-foreground/40">
                     Create a pool
                   </button>
                 </span>
@@ -233,7 +227,7 @@ export function MarketList({ onPick, dense = true, autoFocus }: { onPick?: () =>
             tabIndex={-1}
             onClick={() => go(r.path)}
             onMouseEnter={() => setCursor(i)}
-            className={cn('grid cursor-pointer items-center gap-x-4 px-4 py-2.5 text-sm transition-colors', cols, i === cursor && 'bg-accent')}
+            className={cn('grid cursor-pointer items-center gap-x-4 px-4 py-2.5 text-sm transition-colors', cols, i === cursor && 'bg-foreground/[0.05]')}
           >
             <button
               aria-label={fav.has(r.path) ? 'Remove from favorites' : 'Add to favorites'}
@@ -250,7 +244,7 @@ export function MarketList({ onPick, dense = true, autoFocus }: { onPick?: () =>
               <span className="min-w-0">
                 <span className="flex items-center gap-1.5 font-medium">
                   {r.name}
-                  {r.kind === 'perp' && tab !== 'perps' && <span className="rounded-sm bg-muted px-1 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">Perp</span>}
+                  {r.kind === 'perp' && tab !== 'perps' && <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-muted-foreground">Perp</span>}
                 </span>
                 <span className={cn('block truncate text-[11px]', r.verified ? 'text-muted-foreground' : 'text-warn')}>{r.sub}</span>
               </span>

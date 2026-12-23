@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { Droplets } from 'lucide-react'
+import { Nothing, PageHeader, Pill, WRAP } from '@/components/motion'
 import { PairBadge } from '@/components/trade/TokenBadge'
 import { compact, fixed, price as fmtPrice } from '@/lib/format'
 import { useNodeStream } from '@/lib/hooks/useNodeStream'
@@ -33,27 +33,25 @@ export function PoolsList() {
   useNodeStream(network.nodeUrl, ['spot_pools'], refresh, 2_000)
   return (
     <main>
-      <section className="hero-glow border-b">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-end gap-4 px-4 pb-8 pt-10">
-          <div className="mr-auto">
-            <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">Liquidity</p>
-            <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">Pools</h1>
-            <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
-              Concentrated-liquidity pools on the QRDX chain. Liquidity earns 70 % of a pool&apos;s fee while the price is inside its range.
-            </p>
-          </div>
-          <Link href="/pools/new" className="rounded-lg border bg-card px-4 py-2 text-sm font-medium transition-colors hover:border-foreground/30">
-            New pool
-          </Link>
-          <Link href="/launch" className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90">
-            Launch a coin
-          </Link>
-        </div>
-      </section>
-      <div className="mx-auto mt-8 max-w-6xl px-4 pb-10">
+      <PageHeader
+        eyebrow={`Liquidity, ${network.name}`}
+        title={[{ text: 'Provide' }, { text: 'liquidity', serif: true }]}
+        text="Concentrated-liquidity pools on the QRDX chain. Liquidity earns 70% of a pool’s fee while the price is inside its range."
+        actions={
+          <>
+            <Pill href="/launch" variant="outline">
+              Launch a coin
+            </Pill>
+            <Pill href="/pools/new" arrow>
+              New pool
+            </Pill>
+          </>
+        }
+      />
+      <div className={cn(WRAP, 'mt-10')}>
       <div className="overflow-x-auto rounded-xl border bg-card">
         <table className="num w-full text-sm">
-          <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
+          <thead className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">
             <tr className="text-right">
               <th className="px-4 py-3 text-left font-medium">Pool</th>
               <th className="px-4 py-3 font-medium">Fee</th>
@@ -72,27 +70,16 @@ export function PoolsList() {
             {data?.pools.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-6 py-14 text-center">
-                  <Droplets className="mx-auto h-6 w-6 text-muted-foreground" aria-hidden />
-                  <p className="mt-3 text-sm font-medium text-foreground">No pools on {network.name} yet</p>
-                  <p className="mx-auto mt-1 max-w-md text-[13px] leading-relaxed text-muted-foreground">
-                    A pool prices two tokens against each other and fills swaps alongside the order book. Open the first one by choosing a pair, a fee
-                    tier and a starting price.
-                  </p>
-                  <div className="mt-5 flex flex-wrap justify-center gap-2">
-                    <Link href="/pools/new" className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90">
-                      Create a pool
-                    </Link>
-                    <Link href="/launch" className="rounded-lg border px-4 py-2 text-sm font-medium transition-colors hover:border-foreground/30">
-                      Launch a coin
-                    </Link>
-                  </div>
+                  <Nothing title={`No pools on ${network.name} yet`} className="py-2" action={<Pill href="/pools/new">Create a pool</Pill>}>
+                    A pool prices two tokens against each other and fills swaps alongside the order book. Open the first one by choosing a pair, a fee tier and a starting price.
+                  </Nothing>
                 </td>
               </tr>
             )}
             {data?.pools.map((p) => {
               const baseIs0 = p.market.base.segment === p.token0.segment
               return (
-                <tr key={p.poolId} className="border-t text-right transition-colors hover:bg-accent/50">
+                <tr key={p.poolId} className="border-t text-right transition-colors hover:bg-foreground/[0.04]">
                   <td className="px-4 py-3 text-left">
                     <Link href={`/pools/${p.poolId}`} className="flex items-center gap-2">
                       <PairBadge base={p.market.base} quote={p.market.quote} size="sm" />

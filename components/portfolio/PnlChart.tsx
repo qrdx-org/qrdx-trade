@@ -16,7 +16,7 @@ import {
   createSeriesMarkers,
 } from 'lightweight-charts'
 import { useTheme } from 'next-themes'
-import { cssColor } from '@/components/trade/PriceChart'
+import { cssColor } from '@/lib/chart/theme'
 import { compact, price as fmtPrice, size as fmtSize } from '@/lib/format'
 import type { PnlResponse, PnlTrade } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -164,7 +164,7 @@ export function PnlChart({ pnl, range, className }: { pnl: PnlResponse; range: R
   return (
     <div className={cn('relative', className)}>
       <div className="pointer-events-none absolute left-3 top-2 z-10 text-xs">
-        <span className={cn('num font-semibold', shown.value > 0 ? 'text-bid' : shown.value < 0 ? 'text-ask' : 'text-muted-foreground')}>
+        <span className={cn('num font-medium', shown.value > 0 ? 'text-bid' : shown.value < 0 ? 'text-ask' : 'text-muted-foreground')}>
           {shown.value > 0 ? '+' : ''}
           {compact(shown.value, '$')}
         </span>

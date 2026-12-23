@@ -93,6 +93,7 @@ check('site connected; trading account is the PQ address', /^0xPQ[0-9a-f]{64}$/i
 // network (here the local node) in the nav, which asks the wallet to switch.
 check('site follows the wallet: mainnet', !(await page.getByText(/API: \/api\/v1-test/).isVisible().catch(() => false)))
 ap = nextApproval()
+await page.getByRole('button', { name: /^Network: / }).click()
 await page.getByRole('button', { name: /^(Testnet|Local)$/ }).click()
 approval = await ap
 await approval.getByRole('button', { name: /Switch/ }).click().catch(closedOk)
@@ -174,7 +175,7 @@ check(
 
 // ── cancel ──────────────────────────────────────────────────────────────────
 console.log('Cancel')
-await page.getByRole('button', { name: /Open orders/ }).click()
+await page.getByRole('tab', { name: /Open orders/ }).click()
 ap = nextApproval()
 await page.getByRole('button', { name: /^Cancel$/ }).first().click()
 approval = await ap
@@ -276,7 +277,7 @@ if ((await api('/api/v1/features')).trading) {
 
   // A stop from the order form: short 0.01 when the mark falls 5 %.
   await page.getByRole('button', { name: /^Stop$/ }).click()
-  await page.getByRole('button', { name: /^Short$/ }).click()
+  await page.getByRole('radio', { name: /^Short$/ }).click()
   const stopAt = String(Math.round(mark * 0.95))
   await page.locator('label:has-text("Trigger (mark price)") input').fill(stopAt)
   await page.locator('label:has-text("Size") input').fill('0.01')
@@ -290,7 +291,7 @@ if ((await api('/api/v1/features')).trading) {
   check('the stop waits on chain', t.some((x) => x.size === '0.01' && x.kind === 'sl' && x.trigger_price === stopAt), t.map((x) => `${x.kind}@${x.trigger_price}/${x.size}`).join(', '))
 
   // Cancel it from the TP / SL tab.
-  await page.getByRole('button', { name: /^TP \/ SL/ }).click()
+  await page.getByRole('tab', { name: /^TP \/ SL/ }).click()
   await page.screenshot({ path: `${SHOTS}/e2e-triggers.png` })
   const row = page.locator('tr', { hasText: '0.01' }).filter({ hasText: 'Stop' }).first()
   ap = nextApproval()
@@ -324,7 +325,7 @@ if ((await api('/api/v1/features')).trading) {
   const watch = (p) => p.url().includes('approval=') && (prompted = true)
   ctx.on('page', watch)
   await page.getByRole('button', { name: /^Limit$/ }).click()
-  await page.getByRole('button', { name: /^Long$/ }).click()
+  await page.getByRole('radio', { name: /^Long$/ }).click()
   const restAt = String(Math.round(Number((await api('/api/v1/perps/btc/usd')).markPrice) * 0.8))
   await page.locator('label:has-text("Price") input').first().fill(restAt)
   await page.locator('label:has-text("Size") input').fill('0.01')
@@ -489,7 +490,7 @@ console.log('Token only, then its market later')
 await page.goto(`${SITE}/launch`, { waitUntil: 'networkidle' })
 const another = page.getByRole('button', { name: /^Create another$/ })
 if (await another.isVisible().catch(() => false)) await another.click()
-await page.getByRole('button', { name: /^Token only$/ }).click()
+await page.getByRole('radio', { name: /^Token only$/ }).click()
 await page.getByPlaceholder('Quantum Frog').fill('Later Coin')
 await page.getByPlaceholder('QFROG').fill('LATER')
 await page.waitForTimeout(2000)
@@ -566,7 +567,7 @@ check('the account lists native QRDX', !!me.balances.find((b) => b.asset.address
 
 // ── transactions tab ────────────────────────────────────────────────────────
 await page.goto(`${SITE}/perps/btc/usd`, { waitUntil: 'networkidle' })
-await page.getByRole('button', { name: /^Transactions/ }).click()
+await page.getByRole('tab', { name: /^Transactions/ }).click()
 await page.waitForTimeout(6000)
 const txText = await page.locator('table').last().innerText()
 check('transactions tab lists executed operations', /Executed in block/.test(txText))

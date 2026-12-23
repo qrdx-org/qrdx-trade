@@ -52,9 +52,11 @@ export function TermsGate() {
 
   return (
     <Dialog open={open}>
-      <DialogContent hideClose onEscapeKeyDown={(e) => e.preventDefault()} onPointerDownOutside={(e) => e.preventDefault()} onInteractOutside={(e) => e.preventDefault()} className="max-w-md gap-0 p-0">
-        <div className="border-b px-6 pb-4 pt-6">
-          <DialogTitle className="text-base">Before you use QRDX Trade</DialogTitle>
+      <DialogContent hideClose onEscapeKeyDown={(e) => e.preventDefault()} onPointerDownOutside={(e) => e.preventDefault()} onInteractOutside={(e) => e.preventDefault()} className="max-w-md gap-0 overflow-hidden rounded-2xl border-foreground/10 p-0">
+        <div className="border-b px-6 pb-5 pt-7">
+          <DialogTitle className="text-2xl font-medium tracking-[-0.03em]">
+            Before you <span className="serif">trade</span>
+          </DialogTitle>
           <DialogDescription className="mt-2 text-[13px] leading-relaxed">
             QRDX Trade is software for the exchange built into the QRDX chain. It never holds your funds or keys: your wallet signs every order. Mainnet has not launched, and testnet tokens have no value.
           </DialogDescription>
@@ -74,6 +76,7 @@ export function TermsGate() {
             Leave
           </a>
           <Button
+            className="press h-10 rounded-full px-5"
             disabled={!all}
             onClick={() => {
               acceptTerms()

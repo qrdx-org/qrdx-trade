@@ -328,6 +328,8 @@ export interface AccountTrigger {
   /** "position": a position's TP/SL, closing all of it. */
   size: string
   limitPrice: string | null
+  /** kind "oco": the take-profit price beside the stop at `triggerPrice`. Null when the node does not report it. */
+  tpPrice: string | null
   reduceOnly: boolean
   base: ApiAsset | null
   quote: ApiAsset | null

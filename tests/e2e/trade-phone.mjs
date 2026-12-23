@@ -121,6 +121,7 @@ check('trading account is the phone wallet’s PQ address', /^0xPQ[0-9a-fA-F]{64
 
 // ── network: switch the phone wallet to the test network from the site ──
 console.log('Network switch, approved on the phone')
+await desk.getByRole('button', { name: /^Network: / }).click()
 await desk.getByRole('button', { name: /^(Testnet|Local)$/ }).click()
 check('phone asks to switch network', await visible(phone.getByRole('button', { name: /^Switch$/ })))
 await phone.getByRole('button', { name: /^Switch$/ }).click()
@@ -161,7 +162,7 @@ check('site sees the phone again', await desk.getByText(/QRDX Wallet on your pho
 // ── a request made while the phone was away is handled when it returns ──
 console.log('Cancel queued while the phone is locked')
 await phone.getByRole('button', { name: /Lock/ }).last().click().catch(() => undefined)
-await desk.getByRole('button', { name: /Open orders/ }).click()
+await desk.getByRole('tab', { name: /Open orders/ }).click()
 await desk.getByRole('button', { name: /^Cancel$/ }).first().click()
 await phone.getByLabel('Password', { exact: true }).waitFor({ timeout: 15_000 }).catch(() => undefined)
 if (await phone.getByLabel('Password', { exact: true }).isVisible().catch(() => false)) {

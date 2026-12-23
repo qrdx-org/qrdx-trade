@@ -70,8 +70,8 @@ export function DepthChart({ book, baseSymbol, quoteSymbol, onPick }: { book: Or
         onPointerLeave={() => setHover(null)}
         onClick={() => hover && onPick?.(String(Number(hover.price.toPrecision(8))))}
       >
-        <path d={geo.bidPath} className="fill-bid/15 stroke-bid" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-        <path d={geo.askPath} className="fill-ask/15 stroke-ask" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+        <path d={geo.bidPath} className="fill-bid/15 stroke-bid transition-[d] duration-500 ease-out-expo" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+        <path d={geo.askPath} className="fill-ask/15 stroke-ask transition-[d] duration-500 ease-out-expo" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
         <line x1={geo.x(geo.mid)} x2={geo.x(geo.mid)} y1={0} y2={H} className="stroke-border" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
         {hover && <line x1={hover.x} x2={hover.x} y1={0} y2={H} className="stroke-foreground/40" vectorEffect="non-scaling-stroke" />}
       </svg>
@@ -81,7 +81,7 @@ export function DepthChart({ book, baseSymbol, quoteSymbol, onPick }: { book: Or
         <span>{fmtPrice(String(geo.hi), geo.mid)}</span>
       </div>
       {hover && (
-        <div className="num pointer-events-none absolute left-4 top-1 rounded border bg-popover px-2 py-1 text-[11px] shadow">
+        <div className="menu num pointer-events-none absolute left-4 top-1 px-2.5 py-1.5 text-[11px]">
           <div className={hover.side === 'bid' ? 'text-bid' : 'text-ask'}>
             {fmtPrice(String(hover.price), geo.mid)} {quoteSymbol}
           </div>

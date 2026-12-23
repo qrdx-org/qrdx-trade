@@ -1,51 +1,37 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { AccountPanel, BalancesTable, SpotOrdersTable } from '@/components/trade/AccountPanel'
-import { TriggersTable, TwapsTable } from '@/components/trade/TriggerTables'
-import { TradingAccountBar } from '@/components/trade/TradingAccount'
-import { useFeatures } from '@/lib/hooks/useFeatures'
+import { BadgeCheck, ExternalLink } from 'lucide-react'
+import { Chart } from '@/components/chart/Chart'
+import { ScriptPanel } from '@/components/chart/ScriptPanel'
+import { ScriptProvider } from '@/components/chart/ScriptContext'
+import { Notice, Terminal, TerminalSkeleton } from '@/components/terminal/Terminal'
+import { BalancesTable, HoldingsTable, SpotOrdersTable, useAccountTabs, type AccountTab } from '@/components/trade/AccountPanel'
+import { HeaderStat, MarketHeader } from '@/components/trade/MarketHeader'
 import { MarketSelector } from '@/components/trade/MarketSelector'
 import { PairError, UnverifiedBanner } from '@/components/trade/MarketStatus'
-import { HeaderStat, MarketHeader } from '@/components/trade/MarketHeader'
-import { Panel, PanelTabs } from '@/components/trade/Panel'
+import { OrderBookPanel } from '@/components/trade/OrderBookPanel'
+import { SpotOrderForm } from '@/components/trade/SpotOrderForm'
+import { TicketProvider, useTicket } from '@/components/trade/ticket/store'
+import { PairBadge } from '@/components/trade/TokenBadge'
 import { MarketInfo } from '@/components/trade/TokenInfo'
 import { TradeGate } from '@/components/trade/TradeGate'
-import { BadgeCheck, ExternalLink } from 'lucide-react'
-import { OrderBookPanel } from '@/components/trade/OrderBookPanel'
-import { PriceChart } from '@/components/trade/PriceChart'
-import { SpotOrderForm } from '@/components/trade/SpotOrderForm'
-import { PairBadge } from '@/components/trade/TokenBadge'
 import { TradesPanel } from '@/components/trade/TradesPanel'
+import { TradingAccountBar } from '@/components/trade/TradingAccount'
+import { TriggersTable, TwapsTable } from '@/components/trade/TriggerTables'
+import { useCostBasis, useSpotTrading } from '@/components/trade/trading/useSpotTrading'
+import { explorerLink } from '@/lib/config'
 import { compact, percent, price as fmtPrice, tone } from '@/lib/format'
+import { useAccount } from '@/lib/hooks/useAccount'
 import { useApi } from '@/lib/hooks/useApi'
 import { useNodeStream, useStreamLive } from '@/lib/hooks/useNodeStream'
-import type { AccountResponse, OrderBook, SpotMarket, TradesResponse } from '@/lib/types'
-import { onPendingChange } from '@/lib/wallet/pending'
-import { useNet, useWallet } from '@/lib/wallet/WalletContext'
-import { explorerLink } from '@/lib/config'
+import type { OrderBook, SpotMarket, TradesResponse } from '@/lib/types'
 import { cn } from '@/lib/utils'
-
-/**
- * The trading account (the wallet's own, or a sub-account or vault it trades as): re-read when
- * the node says its spot or perps state changed (a block filled an order, a swap settled), and
- * polled slowly as a fallback.
- */
-export function useAccount(): ReturnType<typeof useApi<AccountResponse>> {
-  const { apiBase, network } = useNet()
-  const w = useWallet()
-  const a = w.tradingAccount
-  const live = useStreamLive(network.nodeUrl)
-  const acct = useApi<AccountResponse>(a ? `${apiBase}/accounts/${a}` : null, live ? 20_000 : 3_000)
-  const { refresh } = acct
-  useEffect(() => onPendingChange(refresh), [refresh])
-  useNodeStream(network.nodeUrl, [a && `spot_account:${a}`, a && `perp_account:${a}`], refresh, 750)
-  return acct
-}
+import { useNet } from '@/lib/wallet/WalletContext'
 
 export function SpotTradeView({ base, quote }: { base: string; quote: string }) {
-  const { apiBase, network, slot } = useNet()
+  const { apiBase, network } = useNet()
   const router = useRouter()
   const api = `${apiBase}/markets/${base}/${quote}`
   // A block every 250 ms: the node's stream says when this market changed; polling is the fallback.
@@ -63,47 +49,50 @@ export function SpotTradeView({ base, quote }: { base: string; quote: string }) 
   const poolChannels = (market.data?.pools ?? []).map((p) => `spot_pools:${p.poolId}`)
   useNodeStream(network.nodeUrl, [pair && `spot_book:${pair}`, ...(pair ? poolChannels : [])], book.refresh, 400)
   useNodeStream(network.nodeUrl, [pair && `trades:${pair}`, pair && `tickers:${pair}`], () => (trades.refresh(), market.refresh()), 1_000)
-  const account = useAccount()
-  const [picked, setPicked] = useState<string | null>(null)
-  const [pickedTrigger, setPickedTrigger] = useState<{ price: string; at: number } | null>(null)
-  const { trading } = useFeatures()
-  const [mobileTab, setMobileTab] = useState<'chart' | 'book' | 'trades'>('chart')
-  const [sideTab, setSideTab] = useState<'book' | 'trades'>('book')
 
   // An address URL for a verified token: the API redirected; follow it in the page URL too.
   useEffect(() => {
     if (market.redirectedTo) router.replace(market.redirectedTo.replace(`${apiBase}/markets`, '/trade'))
-  }, [market.redirectedTo, router])
+  }, [market.redirectedTo, router, apiBase])
 
   const m = market.data
   if (market.error && !m) return <PairError error={market.error} kind="spot" />
   if (!m) return <TerminalSkeleton />
+  // What a taker pays here: the cheapest pool's fee, as a script's test starts from.
+  const fees = m.pools.map((p) => Number(p.feeRate) * 100).filter((f) => f > 0)
+  return (
+    <TicketProvider key={m.id}>
+      <ScriptProvider shorts={false} defaultFee={fees.length ? Math.min(...fees) : 0.3} market={`${m.base.symbol}/${m.quote.symbol}`}>
+        <Spot m={m} api={api} book={book} trades={trades} pair={pair ?? null} />
+      </ScriptProvider>
+    </TicketProvider>
+  )
+}
+
+/** The price to size decimals by: the market's, unless this one is far below it and would read as zero. */
+const near = (p: string | null, ref: number) => (p && Number(p) < ref / 1000 ? Number(p) : ref)
+
+type Read<T> = Pick<ReturnType<typeof useApi<T>>, 'data' | 'error'>
+
+function Spot({ m, api, book, trades, pair }: { m: SpotMarket; api: string; book: Read<OrderBook>; trades: Read<TradesResponse>; pair: string | null }) {
+  const { network, slot } = useNet()
+  const account = useAccount().data
+  const pnl = useCostBasis()
+  const trading = useSpotTrading(m, account, pnl)
+  const { patch } = useTicket()
+  const [focus, setFocus] = useState(false)
+  const [tab, setTab] = useState('holdings')
+  const pick = useCallback((price: string) => patch({ price, kind: 'limit' }), [patch])
 
   const ref = Number(m.last ?? m.indexPrice ?? 1)
   const pairLabel = `${m.base.symbol}/${m.quote.symbol}`
   const usdQuote = m.quote.symbol.startsWith('USD')
   const route = m.baseUsd?.route ?? []
-
-  const bookPanel = (
-    <OrderBookPanel book={book.data} error={book.error} baseSymbol={m.base.symbol} quoteSymbol={m.quote.symbol} onPick={setPicked} poolPrice={m.lastSource === 'pool' ? m.last : null} />
-  )
-  const tradesPanel = (
-    <TradesPanel
-      data={trades.data}
-      error={trades.error}
-      baseSymbol={m.base.symbol}
-      quoteSymbol={m.quote.symbol}
-      note={
-        trades.data?.available === false
-          ? "This network's node does not publish individual trades. The chart and 24h change come from pool prices recorded every minute."
-          : 'Swaps only: the node does not yet publish order-book fill prices.'
-      }
-    />
-  )
+  const mine = useMemo(() => (account?.spotOrders ?? []).filter((o) => o.path === m.path).map((o) => o.price), [account?.spotOrders, m.path])
 
   const stats: HeaderStat[] = [
     { label: '24h change', value: percent(m.change24h), className: tone(m.change24h) },
-    { label: `24h volume (${m.quote.symbol})`, value: compact(m.volume24h) },
+    { label: `24h volume`, value: `${compact(m.volume24h)} ${m.quote.symbol}` },
   ]
   if (m.baseUsd && !usdQuote) {
     stats.push({
@@ -114,194 +103,124 @@ export function SpotTradeView({ base, quote }: { base: string; quote: string }) 
           {m.baseUsd.change24h !== null && <span className={cn('ml-1.5 text-[11px]', tone(m.baseUsd.change24h))}>{percent(m.baseUsd.change24h)}</span>}
         </>
       ),
-      title:
-        m.baseUsd.source === 'route'
-          ? `Priced through pools: ${route.join(' → ')}, then ${route[route.length - 1]} in USD`
-          : `${m.baseUsd.source} index price`,
+      title: m.baseUsd.source === 'route' ? `Priced through pools: ${route.join(' → ')}, then ${route[route.length - 1]} in USD` : `${m.baseUsd.source} index price`,
     })
   }
+  if (m.indexPrice) stats.push({ label: 'Index price', value: fmtPrice(m.indexPrice, ref), title: `${m.baseIndex?.source ?? ''} reference, not a QRDX price` })
   stats.push(
-    {
-      label: 'Index price',
-      value: m.indexPrice ? fmtPrice(m.indexPrice, ref) : '—',
-      title: m.indexPrice ? `${m.baseIndex?.source ?? ''} reference, not a QRDX price` : 'No public index price for this pair',
-    },
-    { label: 'Bid / Ask', value: m.bestBid || m.bestAsk ? `${fmtPrice(m.bestBid, ref)} / ${fmtPrice(m.bestAsk, ref)}` : '—' },
+    { label: 'Bid / Ask', value: m.bestBid || m.bestAsk ? `${fmtPrice(m.bestBid, near(m.bestBid, ref))} / ${fmtPrice(m.bestAsk, near(m.bestAsk, ref))}` : '—' },
     { label: 'Pool fees', value: m.pools.length ? m.pools.map((p) => `${+(Number(p.feeRate) * 100).toFixed(2)}%`).join(' · ') : '—' }
   )
 
+  const stops = (account?.triggers ?? []).filter((t) => t.kindOf === 'spot')
+  const twaps = (account?.twaps ?? []).filter((t) => !t.perp)
+  const own: AccountTab[] = [
+    { id: 'holdings', label: 'Holdings', count: pnl?.markets.filter((x) => x.kind === 'spot' && Number(x.position) > 0).length, render: () => <HoldingsTable pnl={pnl} path={m.path} position={trading?.position ?? null} unit={m.quote.symbol} /> },
+    { id: 'orders', label: 'Open orders', count: account?.spotOrders.length, render: () => <SpotOrdersTable account={account} /> },
+    // Only on a node with trigger orders and TWAPs (null otherwise).
+    ...(account?.triggers ? [{ id: 'triggers', label: 'TP / SL', count: stops.length, render: () => <TriggersTable account={account} kindOf="spot" /> }] : []),
+    ...(twaps.length ? [{ id: 'twaps', label: 'TWAP', count: twaps.length, render: () => <TwapsTable account={account} perp={false} /> }] : []),
+    { id: 'balances', label: 'Balances', render: () => <BalancesTable account={account} /> },
+  ]
+  const tabs = useAccountTabs(own, [
+    { id: 'scripts', label: 'Scripts', public: true, render: () => <ScriptPanel /> },
+    { id: 'info', label: 'Info', public: true, render: () => <MarketInfo base={m.base} quote={m.quote} pools={m.pools} /> },
+  ])
+
   return (
-    <div className="flex min-h-full flex-col gap-1 bg-canvas lg:h-full lg:p-1">
-      <UnverifiedBanner assets={[m.base, m.quote]} />
-      <MarketHeader
-        path={m.path}
-        alertLabel={pairLabel}
-        alertUnit={m.quote.symbol}
-        selector={
-          <MarketSelector
-            label={pairLabel}
-            sub={
-              <span className="flex items-center gap-1">
-                {m.base.name}
-                {m.base.verified ? <BadgeCheck className="h-3 w-3 text-primary" /> : <span className="text-warn">· unverified</span>}
-              </span>
-            }
-          >
-            <PairBadge base={m.base} quote={m.quote} size="lg" />
-          </MarketSelector>
-        }
-        price={fmtPrice(m.last, ref)}
-        priceRaw={m.last}
-        priceClass={tone(m.change24h)}
-        priceSub={
-          m.baseUsd && !usdQuote
-            ? `≈ $${fmtPrice(m.baseUsd.price, Number(m.baseUsd.price))}`
-            : m.lastSource === 'pool'
-              ? 'pool price'
-              : m.lastSource === 'trade'
-                ? 'last trade'
-                : 'no price yet'
-        }
-        stats={stats}
-        right={
-          m.base.address && !m.base.verified ? (
-            <a
-              href={explorerLink(network, 'address', m.base.address)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+    <Terminal
+      verbs={['Buy', 'Sell']}
+      focus={focus}
+      tab={tab}
+      setTab={setTab}
+      tabs={tabs}
+      header={
+        <MarketHeader
+          path={m.path}
+          alertLabel={pairLabel}
+          alertUnit={m.quote.symbol}
+          selector={
+            <MarketSelector
+              label={pairLabel}
+              sub={
+                <span className="flex items-center gap-1">
+                  {m.base.name}
+                  {m.base.verified ? <BadgeCheck className="h-3 w-3" aria-label="Verified" /> : <span className="text-warn">· unverified</span>}
+                </span>
+              }
             >
-              Contract <ExternalLink className="h-3 w-3" />
-            </a>
-          ) : null
-        }
-      />
-
-      {m.status !== 'live' && (
-        <div className="border-b bg-card px-3 py-2 text-xs text-muted-foreground lg:rounded-lg lg:border">
-          {m.status === 'node_unavailable'
-            ? 'The QRDX node is unreachable. Showing reference prices only.'
-            : m.status === 'unlisted'
-              ? `${[m.base, m.quote].filter((a) => !a.listed).map((a) => a.symbol).join(' and ')} has no token on this network yet. Showing the index price only.`
-              : `No pool exists for ${pairLabel} yet, so it has no order book. A pool creates both.`}
-        </div>
-      )}
-
-      {/* phones: one panel at a time */}
-      <div className="flex border-b bg-card text-sm lg:hidden">
-        {(['chart', 'book', 'trades'] as const).map((t) => (
-          <button
-            key={t}
-            onClick={() => setMobileTab(t)}
-            className={cn('relative flex-1 py-2.5 font-medium capitalize', mobileTab === t ? 'text-foreground' : 'text-muted-foreground')}
-          >
-            {t === 'book' ? 'Order book' : t}
-            {mobileTab === t && <span className="absolute inset-x-6 bottom-0 h-0.5 rounded-full bg-primary" />}
-          </button>
-        ))}
-      </div>
-
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-1 lg:grid-cols-[minmax(0,1fr)_300px_320px] lg:grid-rows-[minmax(0,1fr)_minmax(220px,32%)] xl:grid-cols-[minmax(0,1fr)_320px_340px]">
-        <Panel className={cn('min-h-[420px] lg:min-h-0', mobileTab !== 'chart' && 'hidden lg:flex')}>
-          <PriceChart
-            basePath={api}
-            market={pair}
-            watermark={pairLabel}
-            quoteSymbol={m.quote.symbol}
-            drawing={{
-              id: `${slot}:${m.path}`,
-              usePrice: setPicked,
-              ...(trading ? { useTrigger: (price: string) => setPickedTrigger({ price, at: Date.now() }) } : {}),
-              alert: { path: m.path, label: pairLabel, slot },
-              unit: m.quote.symbol,
-              levels: [
-                ...(account.data?.spotOrders ?? [])
-                  .filter((o) => o.path === m.path)
-                  .map((o) => ({
-                    key: `o:${o.orderId}`,
-                    price: Number(o.price),
-                    label: `${o.side === 'buy' ? 'Buy' : 'Sell'} ${o.remaining} @ ${o.price}`,
-                    tone: (o.side === 'buy' ? 'bid' : 'ask') as 'bid' | 'ask',
-                  })),
-                ...(account.data?.triggers ?? [])
-                  .filter((t) => t.kindOf === 'spot' && t.path === m.path)
-                  .map((t) => ({
-                    key: `t:${t.orderId}`,
-                    price: Number(t.triggerPrice),
-                    label: `${t.kind === 'tp' ? 'TP' : t.kind === 'oco' ? 'Stop / TP' : 'Stop'} ${t.side} @ ${t.triggerPrice}`,
-                    tone: 'muted' as const,
-                  })),
-              ],
-            }}
-          />
-        </Panel>
-        <Panel className={cn('min-h-[460px] lg:min-h-0', mobileTab === 'chart' && 'hidden lg:flex')}>
-          <PanelTabs
-            className="hidden lg:flex"
-            tabs={[
-              { id: 'book', label: 'Order book' },
-              { id: 'trades', label: 'Trades' },
-            ]}
-            value={sideTab}
-            onChange={(v) => setSideTab(v as 'book' | 'trades')}
-          />
-          <div className="min-h-0 flex-1">
-            <div className="hidden h-full lg:block">{sideTab === 'book' ? bookPanel : tradesPanel}</div>
-            <div className="h-full lg:hidden">{mobileTab === 'book' ? bookPanel : tradesPanel}</div>
-          </div>
-        </Panel>
-        <Panel className="lg:row-span-2">
-          <div className="flex min-h-0 flex-1 flex-col lg:overflow-y-auto">
-            <TradeGate>
-              <TradingAccountBar />
-              <SpotOrderForm market={m} book={book.data} account={account.data} pickedPrice={picked} pickedTrigger={pickedTrigger} />
-            </TradeGate>
-          </div>
-        </Panel>
-        <Panel className="min-h-[260px] lg:col-span-2 lg:min-h-0">
-          <AccountPanel
-            tabs={[
-              { id: 'balances', label: 'Balances', render: () => <BalancesTable account={account.data} /> },
-              {
-                id: 'orders',
-                label: `Open orders${account.data?.spotOrders.length ? ` (${account.data.spotOrders.length})` : ''}`,
-                render: () => <SpotOrdersTable account={account.data} />,
-              },
-              // Only on a node with trigger orders and TWAPs (null otherwise).
-              ...(account.data?.triggers
-                ? [
-                    {
-                      id: 'triggers',
-                      label: `Stops${(() => {
-                        const n = account.data.triggers.filter((t) => t.kindOf === 'spot').length
-                        return n ? ` (${n})` : ''
-                      })()}`,
-                      render: () => <TriggersTable account={account.data} kindOf="spot" />,
-                    },
-                  ]
-                : []),
-              ...(account.data?.twaps?.some((t) => !t.perp)
-                ? [{ id: 'twaps', label: `TWAP (${account.data.twaps.filter((t) => !t.perp).length})`, render: () => <TwapsTable account={account.data} perp={false} /> }]
-                : []),
-            ]}
-            extra={[{ id: 'info', label: 'Info', public: true, render: () => <MarketInfo base={m.base} quote={m.quote} pools={m.pools} /> }]}
-          />
-        </Panel>
-      </div>
-    </div>
-  )
-}
-
-/** The terminal's shape while the market loads, so the page does not jump. */
-export function TerminalSkeleton() {
-  return (
-    <div className="flex h-full flex-col gap-1 bg-canvas p-1">
-      <div className="h-[58px] animate-pulse rounded-lg border bg-card" />
-      <div className="grid flex-1 gap-1 lg:grid-cols-[minmax(0,1fr)_300px_320px]">
-        <div className="animate-pulse rounded-lg border bg-card" />
-        <div className="hidden animate-pulse rounded-lg border bg-card lg:block" />
-        <div className="hidden animate-pulse rounded-lg border bg-card lg:block" />
-      </div>
-    </div>
+              <PairBadge base={m.base} quote={m.quote} size="lg" />
+            </MarketSelector>
+          }
+          price={fmtPrice(m.last, ref)}
+          priceRaw={m.last}
+          priceClass={tone(m.change24h)}
+          priceSub={m.baseUsd && !usdQuote ? `≈ $${fmtPrice(m.baseUsd.price, Number(m.baseUsd.price))}` : m.lastSource === 'pool' ? 'Pool price' : m.lastSource === 'trade' ? 'Last trade' : 'No price yet'}
+          stats={stats}
+          right={
+            m.base.address && !m.base.verified ? (
+              <a href={explorerLink(network, 'address', m.base.address)} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+                Contract <ExternalLink className="h-3 w-3" />
+              </a>
+            ) : null
+          }
+        />
+      }
+      notices={
+        <>
+          <UnverifiedBanner assets={[m.base, m.quote]} />
+          {m.status !== 'live' && (
+            <Notice tone={m.status === 'node_unavailable' ? 'warn' : 'plain'}>
+              {m.status === 'node_unavailable'
+                ? 'The QRDX node is unreachable. Showing reference prices only.'
+                : m.status === 'unlisted'
+                  ? `${[m.base, m.quote].filter((a) => !a.listed).map((a) => a.symbol).join(' and ')} has no token on this network yet. Showing the index price only.`
+                  : `No pool exists for ${pairLabel} yet, so it has no order book. A pool creates both.`}
+            </Notice>
+          )}
+        </>
+      }
+      chart={
+        <Chart
+          basePath={api}
+          market={pair}
+          name={pairLabel}
+          quoteSymbol={m.quote.symbol}
+          unit={m.quote.symbol}
+          trading={trading}
+          alert={{ path: m.path, label: pairLabel, slot }}
+          storageId={`${slot}:${m.path}`}
+          onScripts={() => (setFocus(false), setTab('scripts'))}
+          focus={focus}
+          setFocus={setFocus}
+        />
+      }
+      side={[
+        {
+          id: 'book',
+          label: 'Order book',
+          node: <OrderBookPanel book={book.data} error={book.error} baseSymbol={m.base.symbol} quoteSymbol={m.quote.symbol} onPick={pick} poolPrice={m.lastSource === 'pool' ? m.last : null} last={m.last} mine={mine} />,
+        },
+        {
+          id: 'trades',
+          label: 'Trades',
+          node: (
+            <TradesPanel
+              data={trades.data}
+              error={trades.error}
+              baseSymbol={m.base.symbol}
+              quoteSymbol={m.quote.symbol}
+              note={trades.data?.available === false ? "This network's node does not publish individual trades. The chart and 24h change come from pool prices recorded every minute." : undefined}
+            />
+          ),
+        },
+      ]}
+      ticket={
+        <TradeGate>
+          <TradingAccountBar />
+          <SpotOrderForm market={m} book={book.data} account={account} />
+        </TradeGate>
+      }
+    />
   )
 }

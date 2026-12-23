@@ -55,7 +55,7 @@ export function NftImage({ uri, name, className, rounded = 'rounded-lg' }: { uri
       ) : src ? (
         <ImageOff className="h-5 w-5" />
       ) : (
-        <span className="text-lg font-semibold uppercase tracking-tight">{name.replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2) || '#'}</span>
+        <span className="text-lg font-medium uppercase tracking-tight">{name.replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2) || '#'}</span>
       )}
     </div>
   )

@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Clock, Coins, Hourglass, Landmark, Loader2, PiggyBank, ShieldCheck, Undo2, Users, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Loader2, XCircle } from 'lucide-react'
+import { Feature, PageHeader, Stats } from '@/components/motion'
 import { Button } from '@/components/ui/button'
 import { ExplorerLink } from '@/components/trade/ExplorerLink'
 import { TradeGate } from '@/components/trade/TradeGate'
@@ -175,32 +176,27 @@ export function StakeView() {
 
   return (
     <div>
-      <section className="hero-glow border-b">
-        <div className="mx-auto max-w-6xl px-4 pb-8 pt-10">
-          <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
-            <Landmark className="h-3.5 w-3.5" /> Staking · {network.name}
-          </p>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">Stake QRDX with a validator</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-            Delegate to a validator without running one. Your QRDX joins its pool and counts towards its weight; the pool earns the staking rate every epoch the validator votes, less the
-            validator&apos;s commission, and the rewards compound into your shares.
-          </p>
-          <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-5">
-            <Stat icon={<PiggyBank className="h-4 w-4" />} label="Staking rate" value={s ? pct(rate) : '—'} sub="a year, before commission" />
-            <Stat icon={<Coins className="h-4 w-4" />} label="Delegated" value={s ? compact(String(totalDelegated)) : '—'} sub="QRDX in pools" />
-            <Stat icon={<ShieldCheck className="h-4 w-4" />} label="Active validators" value={s ? eligible.length : '—'} sub={s ? `${compact(String(totalWeight))} QRDX weight` : ''} />
-            <Stat icon={<Hourglass className="h-4 w-4" />} label="Warm-up" value={s ? epochsAsTime(s.params.warmup_epochs, epochMs) : '—'} sub={s ? `${s.params.warmup_epochs} epochs` : ''} />
-            <Stat icon={<Clock className="h-4 w-4" />} label="Unstaking" value={s ? epochsAsTime(unbondEpochs, epochMs) : '—'} sub="unbonding + withdrawal delay" className="col-span-2 md:col-span-1" />
-          </div>
-        </div>
-      </section>
+      <PageHeader
+        eyebrow={`Staking, ${network.name}`}
+        title={[{ text: 'Put QRDX to' }, { text: 'work', serif: true }]}
+        text="Delegate to a validator without running one. Your QRDX joins its pool and counts towards its weight; the pool earns the staking rate every epoch the validator votes, less the validator’s commission, and the rewards compound into your shares."
+      >
+        <Stats
+          items={[
+            { label: 'Staking rate', value: s ? pct(rate) : '—', sub: 'a year, before commission' },
+            { label: 'Delegated', value: s ? compact(String(totalDelegated)) : '—', sub: 'QRDX in pools' },
+            { label: 'Validators', value: s ? String(eligible.length) : '—', sub: s ? `active, ${compact(String(totalWeight))} QRDX weight` : 'active' },
+            { label: 'Warm-up', value: s ? epochsAsTime(s.params.warmup_epochs, epochMs) : '—', sub: s ? `${s.params.warmup_epochs} epochs` : 'epochs' },
+            { label: 'Unstaking', value: s ? epochsAsTime(unbondEpochs, epochMs) : '—', sub: 'unbonding and withdrawal delay' },
+          ]}
+        />
+      </PageHeader>
 
-      <div className="mx-auto mt-8 grid max-w-6xl gap-6 px-4 pb-10 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="mx-auto mt-10 grid w-full max-w-[1200px] grid-cols-1 gap-8 px-4 sm:px-8 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="min-w-0 space-y-6">
           <section className="overflow-hidden rounded-xl border bg-card">
             <header className="flex items-center gap-2 border-b px-4 py-3">
-              <ShieldCheck className="h-4 w-4 text-primary" />
-              <h2 className="text-sm font-semibold">Validators</h2>
+                            <h2 className="text-[15px] font-medium tracking-tight">Validators</h2>
               <span className="ml-auto text-xs text-muted-foreground">{s?.epoch != null ? `epoch ${s.epoch.toLocaleString()}` : ''}</span>
             </header>
             {staking.error && !s ? (
@@ -212,14 +208,17 @@ export function StakeView() {
             ) : (
               <div className="overflow-x-auto">
                 <table className="num w-full text-sm">
-                  <thead className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                  <thead className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">
                     <tr className="border-b text-left">
                       <th className="px-4 py-2.5 font-medium">Validator</th>
                       <th className="px-3 py-2.5 text-right font-medium">Weight</th>
                       <th className="hidden px-3 py-2.5 text-right font-medium md:table-cell">Pool</th>
-                      <th className="px-3 py-2.5 text-right font-medium">Commission</th>
+                      <th className="px-3 py-2.5 text-right font-medium">
+                        <span className="sm:hidden">Fee</span>
+                        <span className="hidden sm:inline">Commission</span>
+                      </th>
                       <th className="px-3 py-2.5 text-right font-medium">You earn</th>
-                      <th className="w-10 px-4 py-2.5" />
+                      <th className="hidden w-10 px-4 py-2.5 sm:table-cell" />
                     </tr>
                   </thead>
                   <tbody>
@@ -231,7 +230,7 @@ export function StakeView() {
                         <tr
                           key={v.address}
                           onClick={() => ok && setSelected(v.address)}
-                          className={cn('border-b last:border-b-0', ok ? 'cursor-pointer hover:bg-accent/40' : 'opacity-60', isSel && 'bg-primary/5')}
+                          className={cn('border-b last:border-b-0', ok ? 'cursor-pointer hover:bg-foreground/[0.04]' : 'opacity-60', isSel && 'bg-foreground/[0.05]')}
                         >
                           <td className="px-4 py-2.5">
                             <span className="flex items-center gap-1.5 font-mono text-xs">
@@ -260,7 +259,7 @@ export function StakeView() {
                             )}
                           </td>
                           <td className="px-3 py-2.5 text-right font-medium text-bid">{pct(delegatorBps(rate, v.commissionBps))}</td>
-                          <td className="px-4 py-2.5 text-right">
+                          <td className="hidden px-4 py-2.5 text-right sm:table-cell">
                             <span className={cn('inline-flex h-4 w-4 items-center justify-center rounded-full border', isSel ? 'border-primary bg-primary' : 'border-border')}>
                               {isSel && <span className="h-1.5 w-1.5 rounded-full bg-primary-foreground" />}
                             </span>
@@ -281,8 +280,7 @@ export function StakeView() {
           {w.trader && (
             <section className="overflow-hidden rounded-xl border bg-card">
               <header className="flex items-center gap-2 border-b px-4 py-3">
-                <Coins className="h-4 w-4 text-primary" />
-                <h2 className="text-sm font-semibold">Your stake</h2>
+                                <h2 className="text-[15px] font-medium tracking-tight">Your stake</h2>
               </header>
               {!mine.data ? (
                 <p className="py-10 text-center text-sm text-muted-foreground">{mine.error ? mine.error.message : 'Loading…'}</p>
@@ -317,17 +315,17 @@ export function StakeView() {
             </section>
           )}
 
-          <section className="grid gap-4 md:grid-cols-3">
-            <Fact icon={<Hourglass className="h-4 w-4" />} title="Warm-up">
+          <section className="grid gap-6 pt-4 md:grid-cols-3">
+            <Feature title="Warm-up">
               A delegation joins the pool after {s ? `${s.params.warmup_epochs} epochs (${epochsAsTime(s.params.warmup_epochs, epochMs)})` : 'a few epochs'}, at the pool&apos;s share price. A
               delegation to an address that is no longer a validator by then is refunded.
-            </Fact>
-            <Fact icon={<AlertTriangle className="h-4 w-4" />} title="Slashing">
+            </Feature>
+            <Feature title="Slashing">
               If the validator signs two blocks for one slot or casts conflicting votes, it loses half its stake and its pool loses half its value, including stake on its way out.
-            </Fact>
-            <Fact icon={<Undo2 className="h-4 w-4" />} title="Unstaking">
+            </Feature>
+            <Feature title="Unstaking">
               Undelegated shares are valued at the end of the epoch and paid after unbonding and the withdrawal delay ({s ? epochsAsTime(unbondEpochs, epochMs) : '—'}), slashed with the pool until then.
-            </Fact>
+            </Feature>
           </section>
         </div>
 
@@ -335,9 +333,9 @@ export function StakeView() {
           <div className="flex min-h-[420px] flex-col overflow-hidden rounded-xl border bg-card">
             <TradeGate action="stake">
               <div className="space-y-4 p-5">
-                <h2 className="text-sm font-semibold">Delegate</h2>
+                <h2 className="text-[15px] font-medium tracking-tight">Delegate</h2>
                 <div className="rounded-lg border bg-background/50 p-3 text-sm">
-                  <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Validator</div>
+                  <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">Validator</div>
                   {chosen ? (
                     <div className="mt-1 flex items-center justify-between gap-2">
                       <span className="font-mono text-xs">{short(chosen.address)}</span>
@@ -356,13 +354,13 @@ export function StakeView() {
                     <span className="num text-muted-foreground">
                       Balance {qrdx(balance)} QRDX
                       {max && cmp(dec(max), 0n) > 0 && (
-                        <button type="button" onClick={() => setAmount(round(max, 6, 'down'))} className="ml-2 text-primary hover:underline">
+                        <button type="button" onClick={() => setAmount(round(max, 6, 'down'))} className="ml-2 text-foreground underline decoration-foreground/25 underline-offset-4 transition-colors hover:decoration-foreground">
                           Max
                         </button>
                       )}
                     </span>
                   </div>
-                  <div className="flex items-center rounded-lg border bg-background focus-within:border-primary/60">
+                  <div className="field flex items-center">
                     <input
                       id="stake-amount"
                       inputMode="decimal"
@@ -375,7 +373,7 @@ export function StakeView() {
                   </div>
                 </div>
 
-                <div className="space-y-1.5 rounded-lg bg-muted/40 p-3 text-xs">
+                <div className="space-y-2 border-y py-3 text-xs">
                   <Line k="Earns a year" v={yearly ? `${qrdx(yearly, 4)} QRDX` : '—'} />
                   <Line k="Commission" v={chosen ? pct(chosen.commissionBps) : '—'} />
                   <Line k="Joins the pool" v={s ? (s.epoch != null ? `epoch ${(s.epoch + s.params.warmup_epochs + 1).toLocaleString()} · ${epochsAsTime(s.params.warmup_epochs, epochMs)}` : epochsAsTime(s.params.warmup_epochs, epochMs)) : '—'} />
@@ -433,7 +431,7 @@ function StakeHistoryList({ history }: { history: StakeHistory | null }) {
   if (!history?.events.length) return null
   return (
     <div className="border-t">
-      <p className="px-4 pt-3 text-xs font-semibold">History</p>
+      <p className="px-4 pt-3 text-xs font-medium">History</p>
       <ul className="divide-y">
         {history.events.slice(0, 12).map((e) => (
           <li key={e.tx} className="flex items-center justify-between gap-3 px-4 py-2 text-xs">
@@ -506,7 +504,7 @@ function Position({
         )
       })}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <div className="flex h-8 items-center rounded-md border bg-background">
+        <div className="field flex h-8 items-center">
           <input
             value={part}
             onChange={(e) => setPart(e.target.value.replace(/[^0-9.]/g, ''))}
@@ -542,7 +540,7 @@ function StageNote({ stage }: { stage: Stage }) {
     ) : stage.kind === 'unconfirmed' ? (
       <AlertTriangle className="h-4 w-4 text-warn" />
     ) : (
-      <Loader2 className="h-4 w-4 animate-spin text-primary" />
+      <Loader2 className="h-4 w-4 animate-spin" />
     )
   const text =
     stage.kind === 'signing'
@@ -555,28 +553,15 @@ function StageNote({ stage }: { stage: Stage }) {
             ? 'No receipt after 30 seconds. The node may have refused it before running it (for example, no QRDX for gas). Check the transaction in the explorer.'
             : stage.error ?? 'Failed.'
   return (
-    <div className={cn('rounded-lg border p-3 text-xs', stage.kind === 'failed' ? 'border-ask/30 bg-ask/5' : 'bg-muted/30')}>
+    <div className={cn('rounded-lg border p-3 text-xs', stage.kind === 'failed' ? 'border-ask/30 bg-ask/5' : '')}>
       <div className="flex items-start gap-2">
         {icon}
         <div className="min-w-0">
           <div className="font-medium">{stage.label}</div>
           <div className="mt-0.5 text-muted-foreground">{text}</div>
-          {stage.tx && <ExplorerLink kind="tx" id={stage.tx} label="View transaction" className="mt-1 text-primary" />}
+          {stage.tx && <ExplorerLink kind="tx" id={stage.tx} label="View transaction" className="mt-1" />}
         </div>
       </div>
-    </div>
-  )
-}
-
-function Stat({ icon, label, value, sub, className }: { icon: React.ReactNode; label: string; value: React.ReactNode; sub?: string; className?: string }) {
-  return (
-    <div className={cn('rounded-xl border bg-card px-4 py-3', className)}>
-      <div className="flex items-center justify-between text-xs text-muted-foreground">
-        {label}
-        <span className="text-muted-foreground/70">{icon}</span>
-      </div>
-      <div className="num mt-1 text-xl font-semibold tracking-tight">{value}</div>
-      {sub && <div className="mt-0.5 text-xs text-muted-foreground">{sub}</div>}
     </div>
   )
 }
@@ -586,18 +571,6 @@ function Line({ k, v }: { k: string; v: string }) {
     <div className="flex items-center justify-between gap-3">
       <span className="text-muted-foreground">{k}</span>
       <span className="num text-right">{v}</span>
-    </div>
-  )
-}
-
-function Fact({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
-  return (
-    <div className="rounded-xl border bg-card p-4">
-      <div className="flex items-center gap-2 text-sm font-semibold">
-        <span className="text-primary">{icon}</span>
-        {title}
-      </div>
-      <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{children}</p>
     </div>
   )
 }

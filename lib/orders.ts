@@ -45,6 +45,9 @@ export function orderMarket(o: { pair: string; base: SpotMarket['base']; quote: 
 
 export type SpotTriggerKind = 'stop_loss' | 'take_profit'
 
+/** How far past its trigger a market trigger may fill (qrdx-node trading.py TRIGGER_SLIPPAGE, 10 %). */
+const TRIGGER_BAND = dec('1.1')
+
 /**
  * A spot stop-loss / take-profit in the node's terms (PLACE_ORDER with `order_type`). It is
  * judged on the pair's last trade (token1 per token0) and escrowed when placed. On an inverted
@@ -72,9 +75,63 @@ export function spotTriggerParams(
     side: side === 'buy' ? 'sell' : 'buy',
     order_type: kind,
     trigger_price: str(div(one, dec(trigger))),
-    // Sized in token0 (this market's quote) at the limit, or the trigger without one.
-    amount: str(mul(dec(sizeStr), at)),
+    // Sized in token0 (this market's quote) at the limit, or the trigger without one. Selling the
+    // base without a limit is a node-side buy that locks the base at 10 % past the trigger: sized
+    // for that, so it locks what the user is selling and not a tenth more than they have.
+    amount: str(side === 'sell' && !limit ? div(mul(dec(sizeStr), at), TRIGGER_BAND) : mul(dec(sizeStr), at)),
     ...(limit ? { price: str(side === 'buy' ? divUp(one, dec(limit)) : div(one, dec(limit))) } : {}),
+  }
+}
+
+export interface Protect {
+  tp?: string | null
+  sl?: string | null
+}
+
+/**
+ * A take profit and / or a stop loss over a spot holding of `size`, as one PLACE_ORDER: with both,
+ * an `oco` over a single lock, where the first to fire cancels the other. The stop sells at market
+ * (at most 10 % through); the take profit sells at its price or better.
+ *
+ * `sells` is how much of the base each leg sells at its price. On an inverted pair the node sizes a
+ * trigger in this market's quote, so a leg that fires at a better price than the one the lock was
+ * sized for needs less of the base than all of it: what is not needed comes back.
+ */
+export function spotProtect(market: Pick<SpotMarket, 'base' | 'quote' | 'inverted'>, size: string, legs: Protect): { params: Record<string, unknown>; sells: { tp: string | null; sl: string | null } } {
+  const base = market.base.address!
+  const quote = market.quote.address!
+  const { tp, sl } = legs
+  if (!tp && !sl) throw new Error('A take profit or a stop loss needs a price.')
+  const order_type = tp && sl ? 'oco' : tp ? 'take_profit' : 'stop_loss'
+  if (!market.inverted) {
+    return {
+      params: {
+        pair: `${base}:${quote}`,
+        side: 'sell',
+        order_type,
+        amount: size,
+        trigger_price: sl || tp,
+        ...(tp && sl ? { tp_price: tp, tp_limit: tp } : tp ? { price: tp } : {}),
+      },
+      sells: { tp: tp ? size : null, sl: sl ? size : null },
+    }
+  }
+  const one = dec('1')
+  const inv = (p: string) => str(div(one, dec(p)))
+  // The most base each leg may pay per token0; the lock is `amount` at the higher of them.
+  const worst = [...(sl ? [mul(dec(inv(sl)), TRIGGER_BAND)] : []), ...(tp ? [dec(inv(tp))] : [])].reduce((a, b) => (a > b ? a : b))
+  const amount = div(dec(size), worst)
+  const sold = (p: string) => str(div(amount, dec(p)))
+  return {
+    params: {
+      pair: `${quote}:${base}`,
+      side: 'buy',
+      order_type,
+      amount: str(amount),
+      trigger_price: inv((sl || tp)!),
+      ...(tp && sl ? { tp_price: inv(tp), tp_limit: inv(tp) } : tp ? { price: inv(tp) } : {}),
+    },
+    sells: { tp: tp ? sold(tp) : null, sl: sl ? sold(sl) : null },
   }
 }
 
@@ -88,12 +145,12 @@ export function perpTriggerKind(side: Side, trigger: string, mark: string): 'sl'
 }
 
 /** Whether a TP or SL for a position of this direction sits on the right side of the mark. */
-export function protectiveLegError(long: boolean, leg: 'tp' | 'sl', trigger: string, mark: string): string | null {
+export function protectiveLegError(long: boolean, leg: 'tp' | 'sl', trigger: string, mark: string, what = 'the mark'): string | null {
   if (!/^\d*\.?\d+$/.test(trigger) || dec(trigger) <= 0n) return `Enter the ${leg === 'tp' ? 'take-profit' : 'stop-loss'} price.`
   const above = dec(trigger) > dec(mark)
   const wantAbove = long === (leg === 'tp')
   if (above !== wantAbove || dec(trigger) === dec(mark)) {
-    return `A ${long ? 'long' : 'short'}'s ${leg === 'tp' ? 'take profit' : 'stop loss'} goes ${wantAbove ? 'above' : 'below'} the mark.`
+    return `A ${long ? 'long' : 'short'}'s ${leg === 'tp' ? 'take profit' : 'stop loss'} goes ${wantAbove ? 'above' : 'below'} ${what}.`
   }
   return null
 }

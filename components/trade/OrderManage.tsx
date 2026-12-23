@@ -1,7 +1,10 @@
 'use client'
 
 import { useState } from 'react'
-import { Pencil, X } from 'lucide-react'
+import { Pencil } from 'lucide-react'
+import { Hold, Menu } from '@/components/motion'
+import { Entry } from '@/components/trade/ticket/parts'
+import { rowButton } from '@/components/trade/table'
 import type { ExchangeRequest } from '@/lib/wallet/WalletContext'
 import { useWallet } from '@/lib/wallet/WalletContext'
 import { useFeatures } from '@/lib/hooks/useFeatures'
@@ -52,45 +55,25 @@ export function useSequence() {
   return { run, progress, error, setError }
 }
 
-/** "Cancel all", asking once before it starts. */
-export function CancelAll({
-  count,
-  onConfirm,
-  busy,
-  noun = 'orders',
-}: {
-  count: number
-  onConfirm: () => void
-  busy: { done: number; total: number } | null
-  noun?: string
-}) {
+/** The line over a table of orders: what went wrong, and "Cancel all", which is held to confirm. */
+export function TableBar({ error, count, noun = 'orders', busy, onCancelAll }: { error: string | null; count: number; noun?: string; busy: { done: number; total: number } | null; onCancelAll: () => void }) {
   const { trading } = useFeatures()
-  const [asking, setAsking] = useState(false)
-  if (count < 2) return null
-  if (busy)
-    return (
-      <span className="text-[11px] text-muted-foreground">
-        Cancelling {busy.done + 1} of {busy.total}…
-      </span>
-    )
-  if (!asking)
-    return (
-      <button type="button" onClick={() => setAsking(true)} className="rounded-md border px-2.5 py-0.5 text-[11px] font-medium hover:border-ask/50 hover:text-ask">
-        Cancel all ({count})
-      </button>
-    )
+  if (!error && count < 2) return null
   return (
-    <span className="flex items-center gap-1.5 text-[11px]">
-      <span className="text-muted-foreground">
-        Cancel {count} {noun}? {trading ? (count > BATCH_MAX ? `One approval per ${BATCH_MAX}.` : 'One approval.') : 'Your wallet asks to sign each.'}
-      </span>
-      <button type="button" onClick={() => (setAsking(false), onConfirm())} className="rounded-md bg-ask px-2 py-0.5 font-medium text-white">
-        Cancel all
-      </button>
-      <button type="button" onClick={() => setAsking(false)} className="rounded-md border px-2 py-0.5">
-        Keep
-      </button>
-    </span>
+    <div className="flex items-center justify-between gap-3 border-b px-4 py-2 text-xs">
+      <span className={cn('min-w-0 truncate', error ? 'text-ask' : 'text-muted-foreground')}>{error ?? `${count} ${noun}`}</span>
+      {count > 1 &&
+        (busy ? (
+          <span className="awaiting text-muted-foreground">
+            Cancelling {busy.done + 1} of {busy.total}
+          </span>
+        ) : (
+          <span className="flex items-center gap-2.5">
+            <span className="hidden text-[11px] text-muted-foreground sm:inline">Hold to cancel. {trading ? (count > BATCH_MAX ? `One approval per ${BATCH_MAX}.` : 'One approval.') : 'Your wallet asks to sign each.'}</span>
+            <Hold onConfirm={onCancelAll}>Cancel all ({count})</Hold>
+          </span>
+        ))}
+    </div>
   )
 }
 
@@ -104,7 +87,8 @@ export function CancelAll({
 export function AmendOrder({
   price,
   size,
-  sizeLabel,
+  unit = '',
+  sizeUnit = '',
   priceLabel = 'Price',
   onSubmit,
   busy,
@@ -112,7 +96,8 @@ export function AmendOrder({
 }: {
   price: string
   size: string
-  sizeLabel: string
+  unit?: string
+  sizeUnit?: string
   priceLabel?: string
   onSubmit: (price: string, size: string) => void
   busy: boolean
@@ -120,48 +105,43 @@ export function AmendOrder({
   noSize?: boolean
 }) {
   const { trading } = useFeatures()
-  const [open, setOpen] = useState(false)
   const [p, setP] = useState(price)
   const [s, setS] = useState(size)
   const valid = /^\d*\.?\d+$/.test(p) && Number(p) > 0 && (noSize || (/^\d*\.?\d+$/.test(s) && Number(s) > 0))
   const changed = p !== price || s !== size
-  if (!open)
-    return (
-      <button type="button" onClick={() => (setP(price), setS(size), setOpen(true))} disabled={busy} aria-label="Edit order" title="Edit price or size" className="rounded-md border p-1 text-muted-foreground hover:text-foreground disabled:opacity-50">
-        <Pencil className="h-3 w-3" />
-      </button>
-    )
   return (
-    <div className="absolute right-2 z-20 mt-1 w-64 rounded-lg border bg-popover p-3 text-left shadow-xl">
-      <div className="mb-2 flex items-center justify-between">
-        <span className="text-xs font-semibold">Edit order</span>
-        <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="text-muted-foreground hover:text-foreground">
-          <X className="h-3.5 w-3.5" />
+    <Menu
+      label="Edit order"
+      align="end"
+      side="top"
+      className="w-72 p-3"
+      onOpenChange={(o) => o && (setP(price), setS(size))}
+      trigger={
+        <button type="button" disabled={busy} aria-label="Edit order" title="Edit price or size" className={cn(rowButton, 'w-7 justify-center px-0')}>
+          <Pencil className="h-3 w-3" />
         </button>
-      </div>
-      <label className="mb-1 block text-[11px] text-muted-foreground">
-        {priceLabel}
-        <input value={p} onChange={(e) => setP(e.target.value.replace(/[^0-9.]/g, ''))} inputMode="decimal" className="num mt-0.5 h-8 w-full rounded-md border bg-background px-2 text-xs text-foreground" />
-      </label>
-      {!noSize && (
-        <label className="mb-2 block text-[11px] text-muted-foreground">
-          {sizeLabel}
-          <input value={s} onChange={(e) => setS(e.target.value.replace(/[^0-9.]/g, ''))} inputMode="decimal" className="num mt-0.5 h-8 w-full rounded-md border bg-background px-2 text-xs text-foreground" />
-        </label>
+      }
+    >
+      {(close) => (
+        <form
+          className="space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!valid || !changed || busy) return
+            close()
+            onSubmit(p, s)
+          }}
+        >
+          <Entry small label={priceLabel} value={p} onChange={setP} unit={unit} />
+          {!noSize && <Entry small label="Size" value={s} onChange={setS} unit={sizeUnit} />}
+          <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">
+            {trading ? 'Changes in one step. Only a smaller size at the same price keeps its place in the queue.' : 'Cancelled, then placed again at these terms (two signatures). It loses its place in the queue.'}
+          </p>
+          <button type="submit" disabled={!valid || !changed || busy} className="press h-9 w-full rounded-full bg-foreground text-xs font-semibold text-background disabled:opacity-40">
+            {trading ? 'Change order' : 'Replace order'}
+          </button>
+        </form>
       )}
-      <p className="mb-2 text-[10px] leading-relaxed text-muted-foreground">
-        {trading
-          ? 'Changes the order in one step. Only a smaller size at the same price keeps its place in the queue.'
-          : 'Replaces the order: it is cancelled, then placed again at these terms (two signatures). It loses its place in the queue.'}
-      </p>
-      <button
-        type="button"
-        disabled={!valid || !changed || busy}
-        onClick={() => (setOpen(false), onSubmit(p, s))}
-        className={cn('h-8 w-full rounded-md bg-primary text-xs font-semibold text-primary-foreground disabled:opacity-50')}
-      >
-        {trading ? 'Change order' : 'Replace order'}
-      </button>
-    </div>
+    </Menu>
   )
 }

@@ -2,8 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { Image as ImageIcon, Plus, ShieldCheck } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { LineTabs, Nothing, PageHeader, Pill } from '@/components/motion'
 import { ExplorerLink } from '@/components/trade/ExplorerLink'
 import { useApi } from '@/lib/hooks/useApi'
 import { sameAccount } from '@/lib/nft-market'
@@ -38,46 +37,37 @@ export function MarketHome() {
 
   return (
     <main>
-      <section className="hero-glow border-b">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-end justify-between gap-4 px-4 pb-8 pt-10">
-          <div>
-            <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
-              <ImageIcon className="h-3.5 w-3.5" /> NFTs
-            </p>
-            <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">NFT market</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-              QRDX&apos;s native NFTs, bought and sold at fixed prices in QRDX or a token. A sale moves the NFT, the payment and the creator&apos;s royalty in one
-              transaction; nothing is held in escrow, and the seller keeps the NFT until it sells. On {network.name}.
-            </p>
-          </div>
-          <Button asChild>
-            <Link href="/nfts/create">
-              <Plus className="mr-1.5 h-4 w-4" /> Create a collection
-            </Link>
-          </Button>
-        </div>
-      </section>
+      <PageHeader
+        eyebrow={`NFTs, ${network.name}`}
+        title={[{ text: 'Own something' }, { text: 'singular', serif: true }]}
+        text="QRDX’s native NFTs, bought and sold at fixed prices in QRDX or a token. A sale moves the NFT, the payment and the creator’s royalty in one transaction; nothing is held in escrow, and the seller keeps the NFT until it sells."
+        actions={
+          <Pill href="/nfts/create" arrow>
+            Create a collection
+          </Pill>
+        }
+      />
 
-      <div className="mx-auto max-w-7xl space-y-6 px-4 py-6">
+      <div className="mx-auto w-full max-w-[1200px] space-y-6 px-4 pt-6 sm:px-8">
         {d && !d.market && <DeployMarket onDeployed={data.refresh} />}
-        {d?.market && (
-          <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-            <ShieldCheck className="h-3.5 w-3.5" /> Market contract <span className="font-mono">{shortAddr(d.market)}</span> <ExplorerLink id={d.market} />
-          </p>
-        )}
 
-        <div className="flex gap-1 border-b text-sm">
-          {(
-            [
-              ['collections', `Collections${d ? ` (${d.collections.length})` : ''}`],
-              ['mine', `Your NFTs${mine.data ? ` (${mine.data.items.length})` : ''}`],
-              ['sales', 'Recent sales'],
-            ] as const
-          ).map(([id, label]) => (
-            <button key={id} onClick={() => setTab(id)} className={cn('-mb-px border-b-2 px-3 py-2', tab === id ? 'border-primary font-medium' : 'border-transparent text-muted-foreground hover:text-foreground')}>
-              {label}
-            </button>
-          ))}
+        <div className="flex h-11 items-stretch justify-between gap-4 border-b">
+          <LineTabs
+            label="NFTs"
+            value={tab}
+            onChange={(t) => setTab(t as typeof tab)}
+            tabs={[
+              { id: 'collections', label: 'Collections', count: d?.collections.length },
+              { id: 'mine', label: 'Yours', count: mine.data?.items.length },
+              { id: 'sales', label: 'Recent sales' },
+            ]}
+            className="-ml-3 min-w-0"
+          />
+          {d?.market && (
+            <p className="hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:flex">
+              Market contract <span className="font-mono">{shortAddr(d.market)}</span> <ExplorerLink id={d.market} />
+            </p>
+          )}
         </div>
 
         {!d ? (
@@ -122,11 +112,13 @@ export function MarketHome() {
 function CollectionCard({ c }: { c: NodeNftCollection & { stats: CollectionStats } }) {
   const meta = useMetadata(c.uri)
   return (
-    <Link href={`/nfts/${c.collection}`} className="group overflow-hidden rounded-xl border bg-card transition-colors hover:border-primary/50">
-      <NftImage uri={c.uri} name={c.name} rounded="rounded-none" className="transition-transform group-hover:scale-[1.02]" />
-      <div className="space-y-1 p-3">
+    <Link href={`/nfts/${c.collection}`} className="group overflow-hidden rounded-xl border bg-card transition-colors hover:border-foreground/40">
+      <div className="overflow-hidden">
+        <NftImage uri={c.uri} name={c.name} rounded="rounded-none" className="transition-transform duration-1000 ease-out-expo group-hover:scale-[1.04]" />
+      </div>
+      <div className="space-y-2 p-4">
         <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-sm font-semibold">{meta?.name ?? c.name}</span>
+          <span className="truncate text-sm font-medium">{meta?.name ?? c.name}</span>
           <span className="shrink-0 text-[10px] text-muted-foreground">{c.symbol}</span>
         </div>
         <div className="num grid grid-cols-3 gap-1 text-[11px]">
@@ -145,11 +137,13 @@ export function ItemCard({ item, collectionName, onOpen }: { item: NftItem; coll
   const w = useWallet()
   const name = item.name || meta?.name || `#${item.token_id}`
   return (
-    <button type="button" onClick={onOpen} className="group overflow-hidden rounded-xl border bg-card text-left transition-colors hover:border-primary/50">
-      <NftImage uri={item.uri} name={name} rounded="rounded-none" />
-      <div className="p-2.5">
+    <button type="button" onClick={onOpen} className="group overflow-hidden rounded-xl border bg-card text-left transition-colors hover:border-foreground/40">
+      <div className="overflow-hidden">
+        <NftImage uri={item.uri} name={name} rounded="rounded-none" className="transition-transform duration-1000 ease-out-expo group-hover:scale-[1.04]" />
+      </div>
+      <div className="p-3">
         <div className="truncate text-[11px] text-muted-foreground">{collectionName}</div>
-        <div className="truncate text-sm font-semibold">{name}</div>
+        <div className="truncate text-sm font-medium">{name}</div>
         <div className="num mt-1 flex items-center justify-between text-xs">
           {item.listing ? (
             <span className={cn('font-medium', !item.listing.live && 'text-muted-foreground line-through')} title={item.listing.live ? undefined : 'Stale listing'}>
@@ -158,7 +152,7 @@ export function ItemCard({ item, collectionName, onOpen }: { item: NftItem; coll
           ) : (
             <span className="text-muted-foreground">Not listed</span>
           )}
-          {w.trader && sameAccount(item.owner, w.trader) && <span className="rounded bg-accent px-1 text-[10px]">yours</span>}
+          {w.trader && sameAccount(item.owner, w.trader) && <span className="rounded-full border px-1.5 text-[10px]">yours</span>}
         </div>
       </div>
     </button>
@@ -215,9 +209,8 @@ function Stat({ k, v }: { k: string; v: string }) {
 
 export function Empty({ text, action }: { text: string; action?: React.ReactNode }) {
   return (
-    <div className="rounded-xl border border-dashed py-16 text-center text-sm text-muted-foreground">
-      {text}
-      {action && <div className="mt-2">{action}</div>}
+    <div className="rounded-xl border">
+      <Nothing title={text} action={action} />
     </div>
   )
 }

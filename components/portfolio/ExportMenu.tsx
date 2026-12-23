@@ -105,10 +105,10 @@ export function ExportMenu({ address, pnl }: { address: string; pnl: PnlResponse
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="flex gap-1.5">
-        <button type="button" onClick={exportPnl} disabled={!pnl} className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs hover:bg-accent disabled:opacity-50">
+        <button type="button" onClick={exportPnl} disabled={!pnl} className="inline-flex items-center gap-1.5 press rounded-full border border-foreground/15 hover:border-foreground/40 h-9 px-4 text-xs hover:bg-foreground/[0.04] disabled:opacity-50">
           <Download className="h-3.5 w-3.5" /> PnL CSV
         </button>
-        <button type="button" onClick={() => void exportActivity()} disabled={!!busy} className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs hover:bg-accent disabled:opacity-50">
+        <button type="button" onClick={() => void exportActivity()} disabled={!!busy} className="inline-flex items-center gap-1.5 press rounded-full border border-foreground/15 hover:border-foreground/40 h-9 px-4 text-xs hover:bg-foreground/[0.04] disabled:opacity-50">
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />} Activity CSV
         </button>
       </div>

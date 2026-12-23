@@ -324,8 +324,10 @@ base of `market`. `volume` is cumulative, per token.
 ### `GET /api/v1/pools/{poolId}?twap=3600`
 
 The node's pool detail (`snake_case`, including `ticks` and `position_list`)
-plus `token0Asset` / `token1Asset`. `twap` (seconds) adds the time-weighted
-price.
+plus `token0Asset` / `token1Asset`, and `market`: `{ base, quote, path, inverted }`,
+the pair the way its market is quoted. `price`, `ticks` and `twap` stay the node's
+(token1 per token0): with `inverted`, the market's price is 1 ÷ that. `twap`
+(seconds) adds the time-weighted price.
 
 ---
 
@@ -401,7 +403,7 @@ transactions).
   "triggers": [ { "kindOf": "perp", "orderId": "2c48…e529.sl", "market": "BTC-USD-PERP",
                   "path": null, "pair": null, "side": "sell", "kind": "sl",
                   "triggerPrice": "79953", "size": "position", "limitPrice": null,
-                  "reduceOnly": true, "base": null, "quote": null } ],
+                  "tpPrice": null, "reduceOnly": true, "base": null, "quote": null } ],
   "twaps": [ { "twapId": "422f…c204", "perp": true, "market": "BTC-USD-PERP", "side": "buy",
                "tokenIn": null, "tokenOut": null, "total": "0.02", "done": "0.006",
                "received": "0", "slices": 10, "slicesDone": 3, "interval": "30",
@@ -425,7 +427,9 @@ transactions).
     mark price; cancel with `PERP_CANCEL`) and spot ones (`PLACE_ORDER` of `stop_loss`,
     `take_profit` or `oco`, on the pair's last trade; cancel with `CANCEL_ORDER` and `pair`). A
     spot one is oriented to its market like `spotOrders`. `size: "position"` is a position's
-    TP/SL, which closes the whole position.
+    TP/SL, which closes the whole position. An `oco` waits on two prices: `triggerPrice` is its
+    stop and `tpPrice` its target, or `null` while the node does not report one (qrdx-node 3.1's
+    `perp_getTriggers` leaves it out).
   - `fees` are the account's 14-day perps volume and the rates it earns.
   - `freeActions.freeNow` says whether its next trading operation goes in the free lane (gas
     price 0); `whyNot` says why not.

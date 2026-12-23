@@ -2,8 +2,8 @@
 
 /**
  * Exchange transactions this browser submitted, tracked until a block includes
- * them. Blocks are ~180 s apart, so "submitted" and "executed" are separate
- * states the UI must show. Kept per trader address in localStorage, so a reload
+ * them. A block follows within a second, but can be late or refuse one, so
+ * "submitted" and "executed" are separate states the UI must show. Kept per trader address in localStorage, so a reload
  * keeps tracking. Kept per network: a testnet order never shows on mainnet.
  */
 

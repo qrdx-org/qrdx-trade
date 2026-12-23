@@ -2,7 +2,8 @@
 
 import Link from 'next/link'
 import { useMemo } from 'react'
-import { ArrowUpRight, Flame, Rocket, TrendingUp } from 'lucide-react'
+import { ArrowUpRight } from 'lucide-react'
+import { Block, PageHeader, Pill, Stats } from '@/components/motion'
 import { MarketList } from '@/components/trade/MarketSelector'
 import { PairBadge, TokenBadge } from '@/components/trade/TokenBadge'
 import { VERIFIED_ASSETS } from '@/lib/assets'
@@ -84,52 +85,46 @@ export function MarketsTable() {
 
   return (
     <div>
-      <section className="hero-glow border-b">
-        <div className="mx-auto max-w-6xl px-4 pb-8 pt-10">
-          <div className="flex flex-wrap items-end justify-between gap-6">
-            <div>
-              <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
-                {slot === 'test' ? `${network.name} · test tokens` : network.name}
-              </p>
-              <h1 className="mt-2 text-4xl font-semibold tracking-[-0.04em] sm:text-5xl">Markets</h1>
-              <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
-                Spot pairs and perpetuals on the QRDX chain. Order books, pool prices and fills come from the chain itself; USD index prices
-                from public exchanges are marked as reference.
-              </p>
-            </div>
-            <Link
-              href="/launch"
-              className="inline-flex items-center gap-2 rounded-lg border bg-card px-4 py-2 text-sm font-medium transition-colors hover:border-foreground/30"
-            >
-              <Rocket className="h-4 w-4" /> Launch a coin
-            </Link>
-          </div>
-          {lead && <PriceHalftone apiBase={apiBase} market={lead} className="mt-8" />}
+      <PageHeader
+        eyebrow={slot === 'test' ? `${network.name}, test tokens` : network.name}
+        title={[{ text: 'Every market,' }, { text: 'on chain', serif: true }]}
+        text="Spot pairs and perpetuals on the QRDX chain. Order books, pool prices and fills come from the chain itself; USD index prices from public exchanges are marked as reference."
+        actions={
+          <>
+            <Pill href="/launch" variant="outline">
+              Launch a coin
+            </Pill>
+            <Pill href={spot[0]?.path ?? '/trade/qrdx/usdc'} arrow>
+              Open the terminal
+            </Pill>
+          </>
+        }
+      >
+        {lead && <PriceHalftone apiBase={apiBase} market={lead} className="mb-8" />}
+        <Stats
+          items={[
+            { label: '24h volume', value: summary.volume ? usd(summary.volume) : markets.data ? '$0' : '—', sub: 'at USD reference prices', title: "Spot at each base asset's USD price, plus perpetuals" },
+            { label: 'Spot markets', value: markets.data ? String(spot.length) : '—', sub: 'books and pools' },
+            { label: 'Perpetuals', value: markets.data ? String(markets.data.perps.length) : '—', sub: 'on mark price' },
+            { label: 'Community coins', value: markets.data ? String(summary.community) : '—', sub: 'launched by anyone' },
+          ]}
+        />
+      </PageHeader>
 
-          <div className="mt-8 grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border md:grid-cols-4">
-            <Summary label="24h volume" value={summary.volume ? `≈ ${usd(summary.volume)}` : markets.data ? '$0' : '—'} hint="Spot at each base asset's USD price, plus perpetuals" />
-            <Summary label="Spot markets" value={markets.data ? String(spot.length) : '—'} />
-            <Summary label="Perpetuals" value={markets.data ? String(markets.data.perps.length) : '—'} />
-            <Summary label="Community coins" value={markets.data ? String(summary.community) : '—'} />
-          </div>
-        </div>
-      </section>
-
-      <div className="mx-auto max-w-6xl px-4">
-        <div className="mt-8 grid gap-4 md:grid-cols-3">
-          <Highlight title="Most traded" icon={<Flame className="h-4 w-4" />} empty="No trades in the last 24 hours.">
+      <div className="mx-auto w-full max-w-[1200px] px-4 sm:px-8">
+        <div className="mt-10 grid gap-4 md:grid-cols-3">
+          <Highlight title="Most traded" empty="No trades in the last 24 hours.">
             {topVolume.map((m) => (
               <MiniRow key={m.id} m={m} right={<span className="num text-muted-foreground">{m.volumeUsd ? compact(m.volumeUsd, '$') : compact(m.volume)}</span>} />
             ))}
           </Highlight>
-          <Highlight title="Biggest moves, 24h" icon={<TrendingUp className="h-4 w-4" />} empty="No market has a day of prices yet.">
+          <Highlight title="Biggest moves, 24h" empty="No market has a day of prices yet.">
             {movers.map((m) => (
               <MiniRow key={m.id} m={m} right={<span className={cn('num font-medium', tone(m.change))}>{percent(m.change)}</span>} />
             ))}
           </Highlight>
           <Highlight
             title="New coins"
-            icon={<Rocket className="h-4 w-4" />}
             href="/launch"
             empty={
               <>
@@ -141,7 +136,7 @@ export function MarketsTable() {
             }
           >
             {fresh.map((l) => (
-              <Link key={l.token.segment} href={l.market!.path} className="flex items-center justify-between rounded-md px-2 py-1.5 text-sm hover:bg-accent">
+              <Link key={l.token.segment} href={l.market!.path} className="flex items-center justify-between rounded-lg px-2 py-2 text-[13px] transition-colors hover:bg-foreground/[0.05]">
                 <span className="flex min-w-0 items-center gap-2">
                   <TokenBadge asset={l.token} size="sm" />
                   <span className="truncate font-medium">{l.token.symbol}</span>
@@ -155,20 +150,16 @@ export function MarketsTable() {
           </Highlight>
         </div>
 
-        <section className="mt-6 overflow-hidden rounded-xl border bg-card">
+        <section className="mt-4 overflow-hidden rounded-xl border bg-card">
           <MarketList dense={false} />
         </section>
 
-        <section className="mt-12">
-          <div className="flex items-baseline justify-between">
-            <h2 className="text-base font-semibold">Index prices</h2>
-            <span className="text-xs text-muted-foreground">Reference only · not QRDX order-book prices</span>
-          </div>
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+        <Block label="Index prices" right="Reference only, not QRDX order-book prices">
+          <div className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3 lg:grid-cols-4">
             {listed.map((a) => {
               const p = prices.data!.prices[a.slug]!
               return (
-                <div key={a.slug} className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2.5">
+                <div key={a.slug} className="flex items-center gap-3 bg-card px-4 py-3.5">
                   <TokenBadge asset={{ symbol: a.symbol, color: a.color, verified: true, slug: a.slug }} size="md" />
                   <div className="min-w-0 flex-1">
                     <div className="flex justify-between text-sm">
@@ -185,37 +176,27 @@ export function MarketsTable() {
             })}
             {prices.error && !prices.data && <p className="text-xs text-muted-foreground">Index prices unavailable.</p>}
           </div>
-        </section>
+        </Block>
       </div>
     </div>
   )
 }
 
-function Summary({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  return (
-    <div className="bg-card px-5 py-4" title={hint}>
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="num mt-1 text-xl font-semibold tracking-tight">{value}</div>
-    </div>
-  )
-}
-
-function Highlight({ title, icon, href, empty, children }: { title: string; icon: React.ReactNode; href?: string; empty: React.ReactNode; children: React.ReactNode }) {
+function Highlight({ title, href, empty, children }: { title: string; href?: string; empty: React.ReactNode; children: React.ReactNode }) {
   const none = !(Array.isArray(children) ? children.length : children)
   return (
-    <div className="rounded-xl border bg-card p-3">
-      <div className="mb-1 flex items-center justify-between px-2 pt-1">
-        <h3 className="flex items-center gap-2 text-sm font-semibold">
-          <span className="text-primary">{icon}</span>
-          {title}
-        </h3>
+    <div className="flex flex-col rounded-xl border bg-card p-3">
+      <div className="mb-1 flex items-center justify-between px-2 pb-1 pt-1">
+        <h3 className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">{title}</h3>
         {href && (
-          <Link href={href} className="flex items-center text-xs text-muted-foreground hover:text-foreground">
-            All <ArrowUpRight className="h-3 w-3" />
+          <Link href={href} className="group flex items-center gap-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
+            All <ArrowUpRight className="h-3 w-3 transition-transform duration-500 ease-out-expo group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
           </Link>
         )}
       </div>
-      {none ? <p className="px-2 py-6 text-center text-xs leading-relaxed text-muted-foreground">{empty}</p> : children}
+      {none ? <p className="flex flex-1 items-center justify-center px-4 py-7 text-center text-[13px] leading-relaxed text-muted-foreground">
+          <span>{empty}</span>
+        </p> : children}
     </div>
   )
 }
@@ -234,7 +215,7 @@ interface Mini {
 
 function MiniRow({ m, right }: { m: Mini; right: React.ReactNode }) {
   return (
-    <Link href={m.path} className="flex items-center justify-between rounded-md px-2 py-1.5 text-sm hover:bg-accent">
+    <Link href={m.path} className="flex items-center justify-between rounded-lg px-2 py-2 text-[13px] transition-colors hover:bg-foreground/[0.05]">
       <span className="flex items-center gap-2">
         {m.badge}
         <span className="font-medium">

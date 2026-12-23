@@ -77,13 +77,13 @@ export function TickerBar() {
     return out
   }, [markets.data, prices.data, fav])
 
-  if (!items.length) return <div className="h-9 border-b bg-card" aria-hidden />
+  if (!items.length) return <div className="h-8 shrink-0 border-b border-foreground/10" aria-hidden />
 
   // Enough copies to overflow a wide screen, then doubled for a seamless loop.
   const reps = Math.max(1, Math.ceil(14 / items.length))
   const run = Array.from({ length: reps }, () => items).flat()
   return (
-    <div className="marquee marquee-fade relative h-9 overflow-hidden border-b bg-card" aria-label="Featured markets">
+    <div className="marquee marquee-fade relative h-8 shrink-0 overflow-hidden border-b border-foreground/10" aria-label="Featured markets">
       <div
         className="animate-marquee flex h-full w-max items-center"
         style={{ ['--marquee-duration' as string]: `${run.length * 4.5}s` }}
@@ -107,18 +107,18 @@ function TickerItem({ item }: { item: Item }) {
       <span className="font-medium text-foreground">{item.label}</span>
       {item.kind === 'market' && item.fav && <Star className="h-3 w-3 fill-warn text-warn" />}
       {item.kind === 'market' && item.fresh && (
-        <span className="rounded-sm border border-warn/40 px-1 text-[9px] font-semibold uppercase tracking-wide text-warn">New</span>
+        <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-warn">New</span>
       )}
       <span className="num text-foreground/90">{item.kind === 'index' ? usd(item.price) : fmtPrice(item.price)}</span>
       <span className={cn('num', tone(item.change))}>{percent(item.change)}</span>
       {item.kind === 'index' && (
-        <span className="rounded-sm bg-muted px-1 text-[9px] uppercase tracking-wide text-muted-foreground" title={`USD index price from ${item.source}, not a QRDX price`}>
+        <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-muted-foreground/80" title={`USD index price from ${item.source}, not a QRDX price`}>
           index
         </span>
       )}
     </>
   )
-  const cls = 'flex h-9 items-center gap-1.5 whitespace-nowrap border-r border-border/60 px-4 text-xs text-muted-foreground transition-colors hover:bg-accent/60'
+  const cls = 'flex h-8 items-center gap-1.5 whitespace-nowrap px-4 text-xs text-muted-foreground transition-colors hover:text-foreground'
   return item.kind === 'market' ? (
     <Link href={item.path} className={cls} tabIndex={-1}>
       {body}

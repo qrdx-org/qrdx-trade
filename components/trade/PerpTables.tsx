@@ -2,22 +2,25 @@
 
 import Link from 'next/link'
 import { useState } from 'react'
-import { dec, str } from '@/lib/decimal'
+import { ChevronDown } from 'lucide-react'
+import { Menu, Segment } from '@/components/motion'
+import { AmendOrder, TableBar, useSequence } from '@/components/trade/OrderManage'
+import { Blank, Cell, LoadingRows, rowButton, Table } from '@/components/trade/table'
+import { digits, Entry } from '@/components/trade/ticket/parts'
+import { closeRequest, positionLegRequest } from '@/components/trade/trading/usePerpTrading'
+import { moveAt, pnlAt, signedMoney, signedPercent } from '@/lib/chart/levels'
+import { dec, div, isAmount, mul, str } from '@/lib/decimal'
 import { fixed, price as fmtPrice, size as fmtSize, tone } from '@/lib/format'
 import type { AccountResponse } from '@/lib/types'
 import { useWallet } from '@/lib/wallet/WalletContext'
 import { useFeatures } from '@/lib/hooks/useFeatures'
-import { protectiveLegError, triggerGas } from '@/lib/orders'
-import { gridPrice, gridPriceError } from '@/lib/perps'
+import { protectiveLegError } from '@/lib/orders'
+import { gridPriceError } from '@/lib/perps'
 import { cn } from '@/lib/utils'
-import { AmendOrder, CancelAll, useSequence } from '@/components/trade/OrderManage'
-import { X } from 'lucide-react'
 
-/**
- * The grid a close order's price is rounded to without the market's own: 5 significant figures
- * and 2 decimals fit a market of up to 4 size decimals, the node's default.
- */
-const CLOSE_GRID = 4
+/** The price grid of a market whose own is not at hand here: fits every size step the node allows by default. */
+const ANY_GRID = 4
+const SHARES = ['25', '50', '75', '100'] as const
 
 const pathFor = (marketId: string) => {
   const [base, quote] = marketId.split('-')
@@ -25,89 +28,116 @@ const pathFor = (marketId: string) => {
 }
 
 export function PositionsTable({ account }: { account: AccountResponse | null }) {
-  const w = useWallet()
   const { trading } = useFeatures()
-  const [busy, setBusy] = useState<string | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  if (!account) return <p className="p-6 text-center text-xs text-muted-foreground">Loading…</p>
+  if (!account) return <LoadingRows />
   const rows = Object.entries(account.perp?.positions ?? {}).filter(([, p]) => dec(p.size) !== 0n)
-  if (!rows.length) return <p className="p-6 text-center text-xs text-muted-foreground">No open positions.</p>
+  if (!rows.length) return <Blank title="No open positions">Go long or short and the position appears here and on the chart, where you can set its take profit and stop loss and close it.</Blank>
+  return (
+    <Table
+      minWidth={880}
+      head={[
+        { label: 'Market', left: true },
+        { label: 'Size' },
+        { label: 'Entry' },
+        { label: 'Mark' },
+        { label: 'PnL (on margin)' },
+        { label: 'Liq. price', title: 'Estimate: other positions held at their current marks' },
+        ...(trading ? [{ label: 'TP / SL' }] : []),
+        { label: '' },
+      ]}
+    >
+      {rows.map(([id, p]) => {
+        const long = dec(p.size) > 0n
+        const margin = dec(p.leverage) > 0n ? div(mul(dec(p.entry_price), dec(p.size.replace('-', ''))), dec(p.leverage)) : 0n
+        return (
+          <tr key={id}>
+            <Cell left>
+              <span className="flex items-center gap-2.5">
+                <span className={cn('h-6 w-[3px] rounded-full', long ? 'bg-bid' : 'bg-ask')} />
+                <span className="leading-tight">
+                  <Link href={pathFor(id)} className="font-medium hover:underline">
+                    {id}
+                  </Link>
+                  <span className="block text-[11px] text-muted-foreground">
+                    <span className={long ? 'text-bid' : 'text-ask'}>{long ? 'Long' : 'Short'}</span> {fixed(p.leverage, 1)}× {p.isolated ? 'isolated' : 'cross'}
+                    {trading && p.isolated && <IsolatedMargin marketId={id} margin={p.isolated_margin} />}
+                  </span>
+                </span>
+              </span>
+            </Cell>
+            <Cell>{fmtSize(p.size.replace('-', ''))}</Cell>
+            <Cell>{fmtPrice(p.entry_price)}</Cell>
+            <Cell>{fmtPrice(p.mark_price)}</Cell>
+            <Cell className={cn('font-medium', tone(p.unrealized_pnl))}>
+              {signedMoney(p.unrealized_pnl, '')}
+              {margin > 0n && <span className="block text-[11px] font-normal">{signedPercent(str(div(dec(p.unrealized_pnl) * 100n, margin)))}</span>}
+            </Cell>
+            <Cell className="text-warn">{fmtPrice(p.liquidation_price)}</Cell>
+            {trading && (
+              <Cell>
+                <PositionTpSl account={account} marketId={id} size={p.size} mark={p.mark_price} entry={p.entry_price} />
+              </Cell>
+            )}
+            <Cell>
+              <ClosePosition marketId={id} size={p.size} mark={p.mark_price} entry={p.entry_price} />
+            </Cell>
+          </tr>
+        )
+      })}
+    </Table>
+  )
+}
 
-  /** Close with a reduce-only IOC 2 % through the mark: fills against the book, never flips. */
-  const close = async (marketId: string, size: string, mark: string) => {
-    const long = dec(size) > 0n
-    const px = (dec(mark) * (long ? 98n : 102n)) / 100n
-    setBusy(marketId)
+/** Close a position, or a share of it, saying what that would realize at the mark before it is signed. */
+function ClosePosition({ marketId, size, mark, entry }: { marketId: string; size: string; mark: string; entry: string }) {
+  const w = useWallet()
+  const [share, setShare] = useState<(typeof SHARES)[number]>('100')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const long = dec(size) > 0n
+  const part = str((dec(size) * BigInt(share)) / 100n)
+  const go = async (close: () => void) => {
+    setBusy(true)
     setErr(null)
     try {
-      await w.sendExchange({
-        op: 'PERP_ORDER',
-        params: {
-          market_id: marketId,
-          side: long ? 'sell' : 'buy',
-          size: size.replace('-', ''),
-          // On any market's grid (5 significant figures fit every sz_decimals the node allows here).
-          price: gridPrice(str(px), CLOSE_GRID, long ? 'down' : 'up'),
-          reduce_only: true,
-          tif: 'ioc',
-        },
-        label: `Close ${marketId} ${size}`,
-        market: marketId,
-      })
+      await w.sendExchange(closeRequest(marketId, size, mark, Number(share)))
+      close()
     } catch (e) {
       setErr((e as Error).message)
     } finally {
-      setBusy(null)
+      setBusy(false)
     }
   }
-
   return (
-    <>
-      {err && <p className="px-3 py-1 text-xs text-ask">{err}</p>}
-      <table className="w-full text-xs tabular">
-        <thead className="text-muted-foreground">
-          <tr className="text-right">
-            <th className="px-3 py-1 text-left font-normal">Market</th>
-            <th className="px-3 py-1 font-normal">Size</th>
-            <th className="px-3 py-1 font-normal">Entry</th>
-            <th className="px-3 py-1 font-normal">Mark</th>
-            <th className="px-3 py-1 font-normal">PnL</th>
-            <th className="px-3 py-1 font-normal">Liq. price</th>
-            <th className="px-3 py-1 font-normal hidden md:table-cell">Leverage</th>
-            {trading && <th className="px-3 py-1 font-normal">TP / SL</th>}
-            <th className="px-3 py-1" />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(([id, p]) => (
-            <tr key={id} className="border-t text-right">
-              <td className="px-3 py-1.5 text-left">
-                <Link href={pathFor(id)} className="hover:underline">{id}</Link>
-              </td>
-              <td className={cn('px-3 py-1.5', dec(p.size) > 0n ? 'text-bid' : 'text-ask')}>{fmtSize(p.size)}</td>
-              <td className="px-3 py-1.5">{fmtPrice(p.entry_price)}</td>
-              <td className="px-3 py-1.5">{fmtPrice(p.mark_price)}</td>
-              <td className={cn('px-3 py-1.5', tone(p.unrealized_pnl))}>{fixed(p.unrealized_pnl, 2)}</td>
-              <td className="px-3 py-1.5" title="Estimate: other positions held at their current marks">{fmtPrice(p.liquidation_price)}</td>
-              <td className="px-3 py-1.5 hidden md:table-cell">
-                {fixed(p.leverage, 1)}× {p.isolated ? 'iso' : 'cross'}
-                {trading && p.isolated && <IsolatedMargin marketId={id} margin={p.isolated_margin} />}
-              </td>
-              {trading && (
-                <td className="relative px-3 py-1.5">
-                  <PositionTpSl account={account} marketId={id} size={p.size} mark={p.mark_price} />
-                </td>
-              )}
-              <td className="px-3 py-1.5">
-                <button onClick={() => close(id, p.size, p.mark_price)} disabled={busy === id} className="rounded border px-2 py-0.5 hover:bg-accent disabled:opacity-50">
-                  {busy === id ? '…' : 'Close'}
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </>
+    <Menu
+      label={`Close ${marketId}`}
+      align="end"
+      side="top"
+      className="w-72 p-3"
+      onOpenChange={(o) => o && (setShare('100'), setErr(null))}
+      trigger={
+        <button type="button" className={rowButton}>
+          Close <ChevronDown className="h-3 w-3 text-muted-foreground" />
+        </button>
+      }
+    >
+      {(close) => (
+        <div className="space-y-3 text-xs">
+          <Segment label="Share to close" fill value={share} onChange={(v) => setShare(v as typeof share)} options={SHARES.map((v) => ({ value: v, label: `${v}%` }))} />
+          <p className="num flex justify-between">
+            <span className="text-muted-foreground">{long ? 'Sells' : 'Buys'}</span> {fmtSize(part.replace('-', ''))}
+          </p>
+          <p className="num flex justify-between">
+            <span className="text-muted-foreground">Realizes at the mark</span> <span className={tone(pnlAt(mark, entry, part))}>{signedMoney(pnlAt(mark, entry, part), '')}</span>
+          </p>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">Fills against the book now, at most 2% through the mark. What does not fill stays open.</p>
+          {err && <p className="text-[11px] text-ask">{err}</p>}
+          <button type="button" disabled={busy} onClick={() => void go(close)} className={cn('press h-9 w-full rounded-full text-xs font-semibold text-background disabled:opacity-60', long ? 'bg-ask' : 'bg-bid', busy && 'awaiting')}>
+            {busy ? 'Confirm in your wallet' : `Close ${share === '100' ? 'position' : `${share}%`}`}
+          </button>
+        </div>
+      )}
+    </Menu>
   )
 }
 
@@ -115,9 +145,9 @@ export function PerpOrdersTable({ account }: { account: AccountResponse | null }
   const seq = useSequence()
   const { trading } = useFeatures()
   const [busy, setBusy] = useState<string | null>(null)
-  if (!account) return <p className="p-6 text-center text-xs text-muted-foreground">Loading…</p>
+  if (!account) return <LoadingRows />
   const orders = account.perp?.orders ?? []
-  if (!orders.length) return <p className="p-6 text-center text-xs text-muted-foreground">No open orders.</p>
+  if (!orders.length) return <Blank title="No open orders">A limit order that does not fill at once rests here and as a line on the chart. Drag the line to move it.</Blank>
   type Order = (typeof orders)[number]
   const cancelReq = (o: Order) => ({
     op: 'PERP_CANCEL',
@@ -158,54 +188,59 @@ export function PerpOrdersTable({ account }: { account: AccountResponse | null }
   }
   return (
     <>
-      {(seq.error || orders.length > 1) && (
-        <div className="flex items-center justify-between gap-3 px-3 py-1.5">
-          <span className="text-xs text-ask">{seq.error}</span>
-          <CancelAll
-            count={orders.length}
-            busy={busy === '*' ? seq.progress : null}
-            onConfirm={async () => {
-              setBusy('*')
-              await seq.run(orders.map(cancelReq), `Cancel ${orders.length} perps orders`)
-              setBusy(null)
-            }}
-          />
-        </div>
-      )}
-      <table className="w-full text-xs tabular">
-        <thead className="text-muted-foreground">
-          <tr className="text-right">
-            <th className="px-3 py-1 text-left font-normal">Market</th>
-            <th className="px-3 py-1 text-left font-normal">Side</th>
-            <th className="px-3 py-1 font-normal">Price</th>
-            <th className="px-3 py-1 font-normal">Size</th>
-            <th className="px-3 py-1 font-normal">Filled</th>
-            <th className="px-3 py-1 font-normal">Reduce only</th>
-            <th className="px-3 py-1" />
+      <TableBar
+        error={seq.error}
+        count={orders.length}
+        busy={busy === '*' ? seq.progress : null}
+        onCancelAll={async () => {
+          setBusy('*')
+          await seq.run(orders.map(cancelReq), `Cancel ${orders.length} perps orders`)
+          setBusy(null)
+        }}
+      />
+      <Table head={[{ label: 'Market', left: true }, { label: 'Side', left: true }, { label: 'Price' }, { label: 'Size' }, { label: 'Filled' }, { label: 'Value' }, { label: '' }]}>
+        {orders.map((o) => (
+          <tr key={o.order_id}>
+            <Cell left className="font-medium">
+              <Link href={pathFor(o.market_id)} className="hover:underline">
+                {o.market_id}
+              </Link>
+            </Cell>
+            <Cell left className={o.side === 'buy' ? 'text-bid' : 'text-ask'}>
+              {o.side === 'buy' ? 'Long' : 'Short'}
+              {o.reduce_only && <span className="text-muted-foreground"> · reduce only</span>}
+            </Cell>
+            <Cell>{fmtPrice(o.price)}</Cell>
+            <Cell>{fmtSize(o.size)}</Cell>
+            <Cell>
+              <Filled done={o.filled} of={o.size} />
+            </Cell>
+            <Cell className="text-muted-foreground">{fixed(str(mul(dec(o.price), dec(o.remaining))), 2)}</Cell>
+            <Cell>
+              <span className="inline-flex items-center gap-1.5">
+                <AmendOrder price={o.price} size={o.remaining} busy={!!busy} onSubmit={(p, sz) => void amend(o, p, sz)} />
+                <button type="button" onClick={() => void cancel(o)} disabled={!!busy} className={cn(rowButton, 'hover:border-ask/50 hover:text-ask')}>
+                  {busy === o.order_id ? 'Confirm in wallet' : 'Cancel'}
+                </button>
+              </span>
+            </Cell>
           </tr>
-        </thead>
-        <tbody>
-          {orders.map((o) => (
-            <tr key={o.order_id} className="border-t text-right">
-              <td className="px-3 py-1.5 text-left">{o.market_id}</td>
-              <td className={cn('px-3 py-1.5 text-left', o.side === 'buy' ? 'text-bid' : 'text-ask')}>{o.side === 'buy' ? 'Long' : 'Short'}</td>
-              <td className="px-3 py-1.5">{fmtPrice(o.price)}</td>
-              <td className="px-3 py-1.5">{fmtSize(o.size)}</td>
-              <td className="px-3 py-1.5 text-muted-foreground">{fmtSize(o.filled)}</td>
-              <td className="px-3 py-1.5">{o.reduce_only ? 'Yes' : 'No'}</td>
-              <td className="relative px-3 py-1.5">
-                <span className="inline-flex items-center gap-1.5">
-                  <AmendOrder price={o.price} size={o.remaining} sizeLabel="Size" busy={!!busy} onSubmit={(p, sz) => void amend(o, p, sz)} />
-                  <button onClick={() => cancel(o)} disabled={!!busy} className="rounded border px-2 py-0.5 hover:bg-accent disabled:opacity-50">
-                    {busy === o.order_id ? '…' : 'Cancel'}
-                  </button>
-                </span>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+        ))}
+      </Table>
     </>
+  )
+}
+
+/** How much of an order has filled. */
+export function Filled({ done, of }: { done: string; of: string }) {
+  const pct = Number(of) > 0 ? Math.min(100, (Number(done) / Number(of)) * 100) : 0
+  return (
+    <span className="inline-flex items-center gap-2" title={`${fmtSize(done)} of ${fmtSize(of)}`}>
+      <span className="h-1 w-12 overflow-hidden rounded-full bg-foreground/10">
+        <span className="block h-full rounded-full bg-foreground transition-[width] duration-700 ease-out-expo" style={{ width: `${pct}%` }} />
+      </span>
+      <span className="w-8 text-muted-foreground">{pct.toFixed(0)}%</span>
+    </span>
   )
 }
 
@@ -214,43 +249,31 @@ export function PerpOrdersTable({ account }: { account: AccountResponse | null }
  * whole position whatever its size when it fires, and goes once there is none. Shows the ones
  * waiting; sets either or both with one approval.
  */
-function PositionTpSl({ account, marketId, size, mark }: { account: AccountResponse; marketId: string; size: string; mark: string }) {
+function PositionTpSl({ account, marketId, size, mark, entry }: { account: AccountResponse; marketId: string; size: string; mark: string; entry: string }) {
   const w = useWallet()
   const long = dec(size) > 0n
   const mine = (account.triggers ?? []).filter((t) => t.kindOf === 'perp' && t.market === marketId && t.size === 'position')
-  const tpNow = mine.find((t) => t.kind === 'tp')
-  const slNow = mine.find((t) => t.kind === 'sl')
-  const [open, setOpen] = useState(false)
+  const now = { tp: mine.find((t) => t.kind === 'tp'), sl: mine.find((t) => t.kind === 'sl') }
   const [tp, setTp] = useState('')
   const [sl, setSl] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const problem = (() => {
     if (!tp && !sl) return 'Enter a take profit, a stop loss, or both.'
-    return (
-      (tp && (protectiveLegError(long, 'tp', tp, mark) || gridPriceError(tp, CLOSE_GRID, marketId))) ||
-      (sl && (protectiveLegError(long, 'sl', sl, mark) || gridPriceError(sl, CLOSE_GRID, marketId))) ||
-      null
-    )
+    return (tp && (protectiveLegError(long, 'tp', tp, mark) || gridPriceError(tp, ANY_GRID, marketId))) || (sl && (protectiveLegError(long, 'sl', sl, mark) || gridPriceError(sl, ANY_GRID, marketId))) || null
   })()
-  const submit = async () => {
+  const submit = async (close: () => void) => {
     if (problem) return
     setBusy(true)
     setErr(null)
-    const leg = (kind: 'tp' | 'sl', price: string) => ({
-      op: 'PERP_TRIGGER',
-      params: { market_id: marketId, side: long ? 'sell' : 'buy', kind, trigger_price: price, position: true, reduce_only: true },
-      gasLimit: triggerGas() + 60_000,
-      label: `${kind === 'tp' ? 'Take profit' : 'Stop loss'} ${marketId} @ ${price}`,
-      market: marketId,
-    })
     // A new one replaces the waiting one of its kind: cancel that first, in the same batch.
-    const cancel = (t: typeof tpNow) => (t ? [{ op: 'PERP_CANCEL', params: { market_id: marketId, order_id: t.orderId }, label: `Cancel ${t.kind} ${marketId}` }] : [])
-    const ops = [...(tp ? [...cancel(tpNow), leg('tp', tp)] : []), ...(sl ? [...cancel(slNow), leg('sl', sl)] : [])]
+    const ops = ([['tp', tp], ['sl', sl]] as const).flatMap(([leg, price]) =>
+      price ? [...(now[leg] ? [{ op: 'PERP_CANCEL', params: { market_id: marketId, order_id: now[leg]!.orderId }, label: `Cancel ${leg} ${marketId}`, market: marketId }] : []), positionLegRequest(marketId, long, leg, price)] : []
+    )
     try {
       if (ops.length === 1) await w.sendExchange(ops[0])
       else await w.sendExchangeBatch({ ops, label: `${marketId} position TP / SL`, market: marketId })
-      setOpen(false)
+      close()
       setTp('')
       setSl('')
     } catch (e) {
@@ -259,53 +282,62 @@ function PositionTpSl({ account, marketId, size, mark }: { account: AccountRespo
       setBusy(false)
     }
   }
+  const result = (p: string) => isAmount(p) && dec(p) > 0n && (
+    <span className={tone(pnlAt(p, entry, size))}>
+      {signedMoney(pnlAt(p, entry, size), '')} · {signedPercent(moveAt(p, entry, long))}
+    </span>
+  )
   return (
-    <>
-      <button type="button" onClick={() => setOpen((o) => !o)} className="rounded border px-2 py-0.5 text-[11px] hover:bg-accent" title="Set the position's take profit and stop loss">
-        {tpNow || slNow ? (
-          <span className="num">
-            <span className="text-bid">{tpNow ? fmtPrice(tpNow.triggerPrice) : '—'}</span> / <span className="text-ask">{slNow ? fmtPrice(slNow.triggerPrice) : '—'}</span>
-          </span>
-        ) : (
-          'Set'
-        )}
-      </button>
-      {open && (
-        <div className="absolute right-2 z-20 mt-1 w-64 rounded-lg border bg-popover p-3 text-left shadow-xl">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-semibold">{marketId} TP / SL</span>
-            <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="text-muted-foreground hover:text-foreground">
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <p className="mb-2 text-[10px] text-muted-foreground">Mark {fmtPrice(mark)}. Each closes the whole position when the mark reaches it, as a market order at most 10 % through.</p>
-          <label className="mb-1 block text-[11px] text-muted-foreground">
-            Take profit {tpNow && <span>(now {fmtPrice(tpNow.triggerPrice)})</span>}
-            <input value={tp} onChange={(e) => setTp(e.target.value.replace(/[^0-9.]/g, ''))} inputMode="decimal" placeholder={long ? 'above mark' : 'below mark'} className="num mt-0.5 h-8 w-full rounded-md border bg-background px-2 text-xs text-foreground" />
-          </label>
-          <label className="mb-2 block text-[11px] text-muted-foreground">
-            Stop loss {slNow && <span>(now {fmtPrice(slNow.triggerPrice)})</span>}
-            <input value={sl} onChange={(e) => setSl(e.target.value.replace(/[^0-9.]/g, ''))} inputMode="decimal" placeholder={long ? 'below mark' : 'above mark'} className="num mt-0.5 h-8 w-full rounded-md border bg-background px-2 text-xs text-foreground" />
-          </label>
-          {(problem && (tp || sl)) || err ? <p className="mb-2 text-[10px] text-ask">{err ?? problem}</p> : null}
-          <button type="button" disabled={!!problem || busy} onClick={() => void submit()} className="h-8 w-full rounded-md bg-primary text-xs font-semibold text-primary-foreground disabled:opacity-50">
-            {busy ? 'Confirm in wallet…' : 'Set TP / SL'}
+    <Menu
+      label={`${marketId} take profit and stop loss`}
+      align="end"
+      side="top"
+      className="w-80 p-3"
+      onOpenChange={(o) => !o && setErr(null)}
+      trigger={
+        <button type="button" className={rowButton} title="Set the position's take profit and stop loss">
+          {now.tp || now.sl ? (
+            <span className="num">
+              <span className="text-bid">{now.tp ? fmtPrice(now.tp.triggerPrice) : '—'}</span> / <span className="text-ask">{now.sl ? fmtPrice(now.sl.triggerPrice) : '—'}</span>
+            </span>
+          ) : (
+            'Set'
+          )}
+        </button>
+      }
+    >
+      {(close) => (
+        <div className="space-y-2.5 text-xs">
+          <p className="leading-relaxed text-muted-foreground">
+            Mark <span className="num text-foreground">{fmtPrice(mark)}</span>. Each closes the whole position when the mark reaches it, at most 10% through.
+          </p>
+          {(['tp', 'sl'] as const).map((leg) => (
+            <div key={leg}>
+              <Entry small label={leg === 'tp' ? 'Take profit' : 'Stop loss'} value={leg === 'tp' ? tp : sl} onChange={(v) => (leg === 'tp' ? setTp : setSl)(digits(v))} unit="" placeholder={(leg === 'tp') === long ? 'above mark' : 'below mark'} />
+              <p className="num mt-1 flex h-4 justify-between px-1 text-[11px] text-muted-foreground">
+                <span>{now[leg] ? `Now ${fmtPrice(now[leg]!.triggerPrice)}` : ''}</span>
+                {result(leg === 'tp' ? tp : sl)}
+              </p>
+            </div>
+          ))}
+          {((problem && (tp || sl)) || err) && <p className="text-[11px] text-ask">{err ?? problem}</p>}
+          <button type="button" disabled={!!problem || busy} onClick={() => void submit(close)} className={cn('press h-9 w-full rounded-full bg-foreground text-xs font-semibold text-background disabled:opacity-40', busy && 'awaiting')}>
+            {busy ? 'Confirm in your wallet' : 'Set TP / SL'}
           </button>
         </div>
       )}
-    </>
+    </Menu>
   )
 }
 
 /** Add margin to an isolated position, or take some back (PERP_ISOLATED_MARGIN, negative removes). */
 function IsolatedMargin({ marketId, margin }: { marketId: string; margin: string }) {
   const w = useWallet()
-  const [open, setOpen] = useState(false)
   const [amount, setAmount] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const go = async (sign: 1 | -1) => {
-    if (!/^\d*\.?\d+$/.test(amount) || Number(amount) <= 0) return setErr('Enter an amount.')
+  const go = async (sign: 1 | -1, close: () => void) => {
+    if (!isAmount(amount) || dec(amount) <= 0n) return setErr('Enter an amount.')
     setBusy(true)
     setErr(null)
     try {
@@ -315,7 +347,7 @@ function IsolatedMargin({ marketId, margin }: { marketId: string; margin: string
         label: `${sign < 0 ? 'Remove' : 'Add'} ${amount} isolated margin ${marketId}`,
         market: marketId,
       })
-      setOpen(false)
+      close()
       setAmount('')
     } catch (e) {
       setErr((e as Error).message)
@@ -324,21 +356,29 @@ function IsolatedMargin({ marketId, margin }: { marketId: string; margin: string
     }
   }
   return (
-    <span className="relative ml-1">
-      <button type="button" onClick={() => setOpen((o) => !o)} className="text-[10px] text-muted-foreground underline decoration-dotted hover:text-foreground" title="Add or remove isolated margin">
-        {fixed(margin, 2)}
-      </button>
-      {open && (
-        <span className="absolute right-0 z-20 mt-1 block w-56 rounded-lg border bg-popover p-3 text-left shadow-xl">
-          <span className="mb-1 block text-[11px] text-muted-foreground">Isolated margin {fixed(margin, 2)}</span>
-          <input value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ''))} inputMode="decimal" placeholder="Amount" className="num h-8 w-full rounded-md border bg-background px-2 text-xs" />
-          {err && <span className="mt-1 block text-[10px] text-ask">{err}</span>}
-          <span className="mt-2 flex gap-1">
-            <button type="button" disabled={busy} onClick={() => void go(1)} className="h-7 flex-1 rounded-md border text-xs hover:bg-accent disabled:opacity-50">Add</button>
-            <button type="button" disabled={busy} onClick={() => void go(-1)} className="h-7 flex-1 rounded-md border text-xs hover:bg-accent disabled:opacity-50">Remove</button>
-          </span>
-        </span>
+    <Menu
+      label="Isolated margin"
+      className="w-64 p-3"
+      trigger={
+        <button type="button" className="ml-1.5 underline decoration-dotted underline-offset-4 hover:text-foreground" title="Add or remove isolated margin">
+          {fixed(margin, 2)} margin
+        </button>
+      }
+    >
+      {(close) => (
+        <div className="space-y-2 text-xs">
+          <Entry small label="Margin" value={amount} onChange={setAmount} unit="" placeholder={fixed(margin, 2)} />
+          {err && <p className="text-[11px] text-ask">{err}</p>}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button type="button" disabled={busy} onClick={() => void go(1, close)} className={cn(rowButton, 'justify-center')}>
+              Add
+            </button>
+            <button type="button" disabled={busy} onClick={() => void go(-1, close)} className={cn(rowButton, 'justify-center')}>
+              Remove
+            </button>
+          </div>
+        </div>
       )}
-    </span>
+    </Menu>
   )
 }

@@ -17,7 +17,7 @@ export function AccountAvatar({ account, size = 'md', className }: { account: Pi
     <span
       aria-hidden
       className={cn(
-        'num flex shrink-0 items-center justify-center rounded-md border font-semibold',
+        'num flex shrink-0 items-center justify-center rounded-md border font-medium',
         account?.kind === 'main' ? 'border-foreground/20 bg-foreground text-background' : 'bg-muted text-foreground',
         box,
         className

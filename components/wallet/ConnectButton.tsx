@@ -1,42 +1,54 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import Link from 'next/link'
+import { useEffect, useState, type ReactNode } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { Check, Copy, ExternalLink, LogOut, Puzzle, Smartphone, Wallet } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { useWallet } from '@/lib/wallet/WalletContext'
+import { ArrowRight, Check, Copy, ExternalLink, Layers, LogOut, PieChart, Puzzle, Smartphone, Wallet } from 'lucide-react'
+import { Collapse, Eyebrow, Menu, MenuItem, spotlight, TxMark } from '@/components/motion'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { shortAddress } from '@/lib/assets'
+import { explorerLink } from '@/lib/config'
 import { cn } from '@/lib/utils'
+import { useNet, useWallet } from '@/lib/wallet/WalletContext'
 
 export const WALLET_INSTALL_URL = 'https://wallet.qrdx.org'
 
+/** Copies text, and says so for a moment. */
+function useCopy() {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const id = setTimeout(() => setCopied(false), 1_400)
+    return () => clearTimeout(id)
+  }, [copied])
+  return [copied, (text: string) => (void navigator.clipboard?.writeText(text), setCopied(true))] as const
+}
+
 export function ConnectButton({ className }: { className?: string }) {
   const w = useWallet()
+  const { network } = useNet()
   const [dialog, setDialog] = useState(false)
-  const [open, setOpen] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const [copied, copy] = useCopy()
 
   // Close the dialog once a wallet is connected.
   useEffect(() => {
     if (w.status === 'connected' && !w.pairing) setDialog(false)
   }, [w.status, w.pairing])
 
-  if (w.status === 'detecting') {
-    return (
-      <Button size="sm" variant="outline" disabled className={className}>
-        <Wallet className="h-4 w-4 mr-2" /> Wallet
-      </Button>
-    )
-  }
+  if (w.status === 'detecting') return <span aria-hidden className={cn('sheen h-8 w-24 rounded-full', className)} />
 
   if (w.status !== 'connected' || !w.account) {
+    const asking = w.status === 'connecting' && !w.pairing
     return (
       <>
-        <Button size="sm" onClick={() => setDialog(true)} className={className}>
-          <Wallet className="h-4 w-4 mr-2" />
-          {w.status === 'connecting' && !w.pairing ? 'Check your wallet…' : 'Connect'}
-        </Button>
+        <button
+          type="button"
+          onClick={() => setDialog(true)}
+          className={cn('press inline-flex h-8 items-center justify-center gap-2 rounded-full bg-primary px-4 text-[13px] font-medium text-primary-foreground hover:shadow-[0_0_0_4px_hsl(var(--signal)/0.16)]', className)}
+        >
+          {asking ? <TxMark status="pending" size={14} /> : <Wallet className="h-3.5 w-3.5" />}
+          {asking ? 'Check your wallet…' : 'Connect'}
+        </button>
         <ConnectDialog open={dialog} onOpenChange={setDialog} />
       </>
     )
@@ -44,59 +56,69 @@ export function ConnectButton({ className }: { className?: string }) {
 
   const pq = w.account.pqAddress
   const remote = w.connection === 'remote'
-  const reachable = !remote || w.phone?.peerOnline
+  const reachable = !remote || !!w.phone?.peerOnline
   return (
-    <div className="relative">
-      <Button size="sm" variant="outline" onClick={() => setOpen((o) => !o)} className={className}>
-        <span className={cn('mr-2 h-2 w-2 rounded-full', !w.rightNetwork ? 'bg-warn' : reachable ? 'bg-bid' : 'bg-muted-foreground')} />
-        {remote && <Smartphone className="mr-1 h-3.5 w-3.5" />}
-        <span className="font-mono text-xs">
-          <span className="hidden sm:inline">{shortAddress(pq, 5)}</span>
-          <span className="sm:hidden">{shortAddress(pq, 3)}</span>
-        </span>
-      </Button>
-      {open && (
-        <div className="absolute right-0 mt-2 w-72 rounded-lg border bg-popover p-3 text-sm shadow-lg z-50" onMouseLeave={() => setOpen(false)}>
-          <div className="text-xs text-muted-foreground">Trading account (post-quantum)</div>
-          <div className="mt-1 flex items-center gap-2">
-            <span className="font-mono text-xs break-all">{pq}</span>
-            <button
-              className="shrink-0 text-muted-foreground hover:text-foreground"
-              aria-label="Copy address"
-              onClick={() => {
-                navigator.clipboard?.writeText(pq)
-                setCopied(true)
-                setTimeout(() => setCopied(false), 1200)
-              }}
-            >
-              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+    <Menu
+      label="Wallet"
+      align="end"
+      trigger={
+        <button type="button" className={cn('press inline-flex h-8 items-center gap-2 rounded-full border border-foreground/10 px-3 hover:border-foreground/25', className)}>
+          <span className={cn('h-1.5 w-1.5 rounded-full', !w.rightNetwork ? 'bg-warn' : reachable ? 'bg-bid' : 'bg-muted-foreground')} />
+          {remote && <Smartphone className="h-3.5 w-3.5" />}
+          <span className="font-mono text-xs">
+            <span className="hidden sm:inline">{shortAddress(pq, 5)}</span>
+            <span className="sm:hidden">{shortAddress(pq, 3)}</span>
+          </span>
+        </button>
+      }
+    >
+      {(close) => (
+        <div className="w-72">
+          <div className="px-2.5 pb-3 pt-2">
+            <Eyebrow>Trading account</Eyebrow>
+            <button type="button" onClick={() => copy(pq)} aria-label="Copy address" className="group mt-2 flex w-full items-start gap-2 text-left">
+              <span className="break-all font-mono text-[11px] leading-relaxed text-foreground/90">{pq}</span>
+              <span className="mt-0.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground">{copied ? <Check className="h-3.5 w-3.5 text-bid" /> : <Copy className="h-3.5 w-3.5" />}</span>
             </button>
+            <dl className="mt-3 space-y-1.5 border-t pt-3 text-xs">
+              <Row k="Through">
+                {remote ? (
+                  <>
+                    Your phone, <span className={reachable ? 'text-bid' : 'text-warn'}>{reachable ? 'online' : 'app closed'}</span>
+                  </>
+                ) : (
+                  'QRDX Wallet extension'
+                )}
+              </Row>
+              <Row k="Network">{w.chain?.name ?? 'Unknown'}</Row>
+              <Row k="Signature">ML-DSA-65</Row>
+            </dl>
           </div>
-          <div className="mt-3 text-xs text-muted-foreground">Connected through</div>
-          <div className="text-xs">
-            {remote ? (
-              <>
-                QRDX Wallet on your phone ·{' '}
-                <span className={reachable ? 'text-bid' : 'text-warn'}>{reachable ? 'online' : 'app closed'}</span>
-              </>
-            ) : (
-              'QRDX Wallet extension'
-            )}
-          </div>
-          <div className="mt-3 text-xs text-muted-foreground">Wallet network</div>
-          <div className="text-xs">{w.chain?.name ?? 'unknown'}</div>
-          <div className="mt-3 flex gap-2">
-            <Button size="sm" variant="outline" className="flex-1" asChild>
-              <a href="/portfolio">
-                <ExternalLink className="h-3.5 w-3.5 mr-1" /> Portfolio
-              </a>
-            </Button>
-            <Button size="sm" variant="outline" className="flex-1" onClick={() => w.disconnect()}>
-              <LogOut className="h-3.5 w-3.5 mr-1" /> Disconnect
-            </Button>
+          <div className="border-t pt-1.5">
+            <Link href="/portfolio" onClick={close} className="block">
+              <MenuItem icon={<PieChart />}>Portfolio</MenuItem>
+            </Link>
+            <Link href="/accounts" onClick={close} className="block">
+              <MenuItem icon={<Layers />}>Accounts and trading keys</MenuItem>
+            </Link>
+            <a href={explorerLink(network, 'address', pq)} target="_blank" rel="noopener noreferrer" className="block">
+              <MenuItem icon={<ExternalLink />}>Open in the explorer</MenuItem>
+            </a>
+            <MenuItem icon={<LogOut />} onClick={() => (close(), void w.disconnect())}>
+              Disconnect
+            </MenuItem>
           </div>
         </div>
       )}
+    </Menu>
+  )
+}
+
+function Row({ k, children }: { k: string; children: ReactNode }) {
+  return (
+    <div className="flex justify-between gap-3">
+      <dt className="text-muted-foreground">{k}</dt>
+      <dd className="text-right">{children}</dd>
     </div>
   )
 }
@@ -104,70 +126,70 @@ export function ConnectButton({ className }: { className?: string }) {
 /** Extension, or QRDX Wallet on a phone through a QR code (QRDX Connect, docs/CONNECT.md). */
 export function ConnectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const w = useWallet()
-  const [copied, setCopied] = useState(false)
+  const [copied, copy] = useCopy()
   const close = (o: boolean) => {
     if (!o && w.pairing) w.cancelPairing()
     onOpenChange(o)
   }
-  const phoneJoined = !!w.pairing && !!w.phone?.peerOnline
+  const joined = !!w.pairing && !!w.phone?.peerOnline
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="max-w-sm">
-        <DialogTitle>{w.pairing ? 'Scan with QRDX Wallet' : 'Connect a wallet'}</DialogTitle>
+      <DialogContent className="max-w-[25rem] gap-0 overflow-hidden rounded-2xl border-foreground/10 p-0">
+        <div className="px-6 pb-5 pt-7">
+          <DialogTitle className="text-2xl font-medium tracking-[-0.03em]">
+            {w.pairing ? (
+              <>
+                Scan with your <span className="serif">phone</span>
+              </>
+            ) : (
+              <>
+                Connect your <span className="serif">wallet</span>
+              </>
+            )}
+          </DialogTitle>
+          <DialogDescription className="mt-2 text-[13px] leading-relaxed">
+            {w.pairing ? 'In QRDX Wallet choose Connect to a site, or point the camera at the code.' : 'QRDX Trade never holds your funds or keys. Your wallet signs every order with a post-quantum key.'}
+          </DialogDescription>
+        </div>
         {w.pairing ? (
-          <div className="flex flex-col items-center gap-3">
-            <div className="rounded-lg bg-white p-3">
-              <QRCodeSVG value={w.pairing} size={232} level="M" />
+          <div className="border-t px-6 pb-6 pt-5">
+            <div className="pop relative mx-auto w-fit rounded-2xl border bg-white p-4">
+              <QRCodeSVG value={w.pairing} size={224} level="M" className={cn('transition-[opacity,filter] duration-700', joined && 'opacity-15 blur-[3px]')} />
+              {joined && (
+                <span className="pop absolute inset-0 flex items-center justify-center text-black">
+                  <TxMark status="success" size={56} />
+                </span>
+              )}
             </div>
-            <p className="text-center text-xs text-muted-foreground">
-              Open QRDX Wallet on your phone and choose <b>Connect to a site</b>, or scan with the camera.
+            <p className={cn('mt-4 flex items-center justify-center gap-2 text-sm', joined ? 'text-foreground' : 'text-muted-foreground')} data-testid="pairing-status">
+              {!joined && <TxMark status="pending" size={14} />}
+              {joined ? 'Phone connected: approve on your phone.' : 'Waiting for your phone…'}
             </p>
-            <p className={cn('text-center text-sm', phoneJoined ? 'text-bid' : 'text-muted-foreground')} data-testid="pairing-status">
-              {phoneJoined ? 'Phone connected: approve on your phone.' : 'Waiting for your phone…'}
-            </p>
-            <div className="flex w-full gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="flex-1"
-                data-testid="pairing-link"
-                data-link={w.pairing}
-                onClick={() => {
-                  navigator.clipboard?.writeText(w.pairing!)
-                  setCopied(true)
-                  setTimeout(() => setCopied(false), 1200)
-                }}
-              >
-                {copied ? <Check className="mr-1 h-3.5 w-3.5" /> : <Copy className="mr-1 h-3.5 w-3.5" />}
+            <div className="mt-5 flex w-full gap-2">
+              <button type="button" data-testid="pairing-link" data-link={w.pairing} onClick={() => copy(w.pairing!)} className="press flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full border text-[13px] font-medium hover:border-foreground/40">
+                {copied ? <Check className="h-3.5 w-3.5 text-bid" /> : <Copy className="h-3.5 w-3.5" />}
                 Copy link
-              </Button>
-              <Button variant="outline" size="sm" className="flex-1" onClick={() => close(false)}>
+              </button>
+              <button type="button" onClick={() => close(false)} className="press flex h-10 flex-1 items-center justify-center rounded-full border text-[13px] font-medium hover:border-foreground/40">
                 Cancel
-              </Button>
+              </button>
             </div>
-            <p className="text-center text-[10px] leading-snug text-muted-foreground">
-              The code holds the key that encrypts this connection. Anyone who scans it can ask your wallet to connect, so keep it
-              to yourself; your wallet still asks before sharing anything or signing.
+            <p className="mt-4 text-center text-[11px] leading-relaxed text-muted-foreground">
+              The code holds the key that encrypts this connection. Anyone who scans it can ask your wallet to connect, so keep it to yourself; your wallet still asks before sharing anything or signing.
             </p>
           </div>
         ) : (
-          <div className="space-y-2">
-            <Option
-              icon={<Smartphone className="h-5 w-5" />}
-              title="QRDX Wallet on your phone"
-              detail="Scan a QR code with the app on your phone. You approve each order there."
-              onClick={() => void w.connectPhone()}
-              testId="connect-phone"
-            />
+          <div className="border-t">
             {w.extension ? (
-              <Option icon={<Puzzle className="h-5 w-5" />} title="QRDX Wallet extension" detail="In this browser." onClick={() => void w.connect()} testId="connect-extension" />
+              <Option icon={<Puzzle />} title="QRDX Wallet extension" detail="Found in this browser" onClick={() => void w.connect()} testId="connect-extension" />
             ) : (
-              <a href={WALLET_INSTALL_URL} target="_blank" rel="noopener noreferrer" className="block">
-                <Option icon={<Puzzle className="h-5 w-5" />} title="Get the browser extension" detail="QRDX Wallet for Chrome and Firefox." />
-              </a>
+              <Option icon={<Puzzle />} title="Get the browser extension" detail="QRDX Wallet for Chrome and Firefox" href={WALLET_INSTALL_URL} />
             )}
-            {w.error && <p className="text-xs text-ask">{w.error}</p>}
+            <Option icon={<Smartphone />} title="QRDX Wallet on your phone" detail="Scan a code, approve each order there" onClick={() => void w.connectPhone()} testId="connect-phone" />
+            <Collapse open={!!w.error}>
+              <p className="border-t px-6 py-3 text-xs text-ask">{w.error}</p>
+            </Collapse>
           </div>
         )}
       </DialogContent>
@@ -175,14 +197,25 @@ export function ConnectDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   )
 }
 
-function Option({ icon, title, detail, onClick, testId }: { icon: React.ReactNode; title: string; detail: string; onClick?: () => void; testId?: string }) {
-  return (
-    <button onClick={onClick} data-testid={testId} className="flex w-full items-start gap-3 rounded-lg border p-3 text-left hover:bg-accent">
-      <span className="mt-0.5 text-primary">{icon}</span>
-      <span>
+function Option({ icon, title, detail, onClick, href, testId }: { icon: ReactNode; title: string; detail: string; onClick?: () => void; href?: string; testId?: string }) {
+  const cls = 'spot group flex w-full items-center gap-4 px-6 py-4 text-left transition-colors focus-visible:-outline-offset-2 [&:not(:first-child)]:border-t'
+  const body = (
+    <>
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors group-hover:border-foreground/40 [&_svg]:h-[18px] [&_svg]:w-[18px]">{icon}</span>
+      <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium">{title}</span>
-        <span className="block text-xs text-muted-foreground">{detail}</span>
+        <span className="mt-0.5 block text-xs text-muted-foreground">{detail}</span>
       </span>
+      <ArrowRight className="h-4 w-4 text-muted-foreground transition-transform duration-500 ease-out-expo group-hover:translate-x-1 group-hover:text-foreground" />
+    </>
+  )
+  return href ? (
+    <a href={href} target="_blank" rel="noopener noreferrer" onPointerMove={spotlight} className={cls}>
+      {body}
+    </a>
+  ) : (
+    <button type="button" onClick={onClick} data-testid={testId} onPointerMove={spotlight} className={cls}>
+      {body}
     </button>
   )
 }

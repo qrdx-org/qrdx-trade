@@ -6,7 +6,9 @@ import { fixed, price as fmtPrice, size as fmtSize } from '@/lib/format'
 import type { AccountResponse, AccountTrigger } from '@/lib/types'
 import type { ExchangeRequest } from '@/lib/wallet/WalletContext'
 import { cn } from '@/lib/utils'
-import { AmendOrder, CancelAll, useSequence } from '@/components/trade/OrderManage'
+import { AmendOrder, TableBar, useSequence } from '@/components/trade/OrderManage'
+import { Blank, Cell, LoadingRows, rowButton, Table } from '@/components/trade/table'
+import { rememberedTarget } from '@/lib/oco'
 
 /** Seconds from now to a block time. */
 const secondsUntil = (blockTime: string) => Math.max(0, Math.round(Number(blockTime) - Date.now() / 1000))
@@ -27,9 +29,14 @@ export function cancelTriggerReq(t: AccountTrigger): ExchangeRequest {
 export function TriggersTable({ account, kindOf, onlyMarket }: { account: AccountResponse | null; kindOf: 'perp' | 'spot'; onlyMarket?: string }) {
   const seq = useSequence()
   const [busy, setBusy] = useState<string | null>(null)
-  if (!account) return <p className="p-6 text-center text-xs text-muted-foreground">Loading…</p>
+  if (!account) return <LoadingRows />
   const rows = (account.triggers ?? []).filter((t) => t.kindOf === kindOf && (!onlyMarket || t.market === onlyMarket))
-  if (!rows.length) return <p className="p-6 text-center text-xs text-muted-foreground">No stop or take-profit orders{onlyMarket ? ' on this market' : ''}.</p>
+  if (!rows.length)
+    return (
+      <Blank title={`No take profits or stops${onlyMarket ? ' on this market' : ''}`}>
+        {kindOf === 'perp' ? 'Drag TP or SL out of your position on the chart, or add them to an order as you place it.' : 'Drag TP or SL out of your holding on the chart, or add them to a market buy.'}
+      </Blank>
+    )
   const go = async (key: string, reqs: ExchangeRequest[], label?: string) => {
     setBusy(key)
     await seq.run(reqs, label)
@@ -47,55 +54,40 @@ export function TriggersTable({ account, kindOf, onlyMarket }: { account: Accoun
     ])
   return (
     <>
-      {(seq.error || rows.length > 1) && (
-        <div className="flex items-center justify-between gap-3 px-3 py-1.5">
-          <span className="text-xs text-ask">{seq.error}</span>
-          <CancelAll count={rows.length} noun="triggers" busy={busy === '*' ? seq.progress : null} onConfirm={() => void go('*', rows.map(cancelTriggerReq), `Cancel ${rows.length} triggers`)} />
-        </div>
-      )}
-      <table className="num w-full text-xs">
-        <thead className="text-[11px] text-muted-foreground">
-          <tr className="text-right">
-            <th className="px-3 py-1.5 text-left font-medium">Market</th>
-            <th className="px-3 py-1.5 text-left font-medium">Type</th>
-            <th className="px-3 py-1.5 text-left font-medium">Side</th>
-            <th className="px-3 py-1.5 font-medium">Trigger</th>
-            <th className="px-3 py-1.5 font-medium">Then</th>
-            <th className="px-3 py-1.5 font-medium">Size</th>
-            <th className="px-3 py-1.5" />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((t) => (
-            <tr key={t.orderId} className="border-t text-right">
-              <td className="px-3 py-1.5 text-left">{t.path ? <Link href={t.path} className="hover:underline">{t.market}</Link> : t.market}</td>
-              <td className="px-3 py-1.5 text-left">{KIND[t.kind] ?? t.kind}</td>
-              <td className={cn('px-3 py-1.5 text-left capitalize', t.side === 'buy' ? 'text-bid' : 'text-ask')}>{kindOf === 'perp' ? (t.side === 'buy' ? 'Buy' : 'Sell') : t.side}</td>
-              <td className="px-3 py-1.5">{fmtPrice(t.triggerPrice)}</td>
-              <td className="px-3 py-1.5 text-muted-foreground">{t.limitPrice ? `limit ${fmtPrice(t.limitPrice)}` : 'market'}</td>
-              <td className="px-3 py-1.5">{t.size === 'position' ? 'Position' : `${fmtSize(t.size)}${t.base ? ` ${t.base.symbol}` : ''}`}</td>
-              <td className="relative px-3 py-1.5">
+      <TableBar error={seq.error} count={rows.length} noun="triggers" busy={busy === '*' ? seq.progress : null} onCancelAll={() => void go('*', rows.map(cancelTriggerReq), `Cancel ${rows.length} triggers`)} />
+      <Table head={[{ label: 'Market', left: true }, { label: 'Type', left: true }, { label: 'Side', left: true }, { label: 'Trigger' }, { label: 'Then' }, { label: 'Size' }, { label: '' }]}>
+        {rows.map((t) => {
+          const target = t.kind === 'oco' ? (t.tpPrice ?? rememberedTarget(t.path, t.triggerPrice)) : null
+          return (
+            <tr key={t.orderId}>
+              <Cell left className="font-medium">{t.path ? <Link href={t.path} className="hover:underline">{t.market}</Link> : t.market}</Cell>
+              <Cell left>{KIND[t.kind] ?? t.kind}</Cell>
+              <Cell left className={t.side === 'buy' ? 'text-bid' : 'text-ask'}>{t.side === 'buy' ? 'Buy' : 'Sell'}</Cell>
+              <Cell>
+                {t.kind === 'oco' ? (
+                  <>
+                    {target ? <span className="text-bid">{fmtPrice(target)}</span> : <span className="text-muted-foreground" title="Set from another device, and the node does not report it">target not reported</span>} / <span className="text-ask">{fmtPrice(t.triggerPrice)}</span>
+                  </>
+                ) : (
+                  fmtPrice(t.triggerPrice)
+                )}
+              </Cell>
+              <Cell className="text-muted-foreground">{t.limitPrice ? `Limit ${fmtPrice(t.limitPrice)}` : 'Market'}</Cell>
+              <Cell>{t.size === 'position' ? 'All of the position' : `${fmtSize(t.size)}${t.base ? ` ${t.base.symbol}` : ''}`}</Cell>
+              <Cell>
                 <span className="inline-flex items-center gap-1.5">
                   {t.kindOf === 'perp' && t.kind !== 'oco' && (
-                    <AmendOrder
-                      price={t.triggerPrice}
-                      size={t.size === 'position' ? '' : t.size}
-                      priceLabel="Trigger price"
-                      sizeLabel="Size"
-                      noSize={t.size === 'position'}
-                      busy={!!busy}
-                      onSubmit={(p, sz) => void modify(t, p, sz)}
-                    />
+                    <AmendOrder price={t.triggerPrice} size={t.size === 'position' ? '' : t.size} priceLabel="Trigger price" noSize={t.size === 'position'} busy={!!busy} onSubmit={(p, sz) => void modify(t, p, sz)} />
                   )}
-                  <button onClick={() => void go(t.orderId, [cancelTriggerReq(t)])} disabled={!!busy} className="rounded-md border px-2.5 py-0.5 text-[11px] font-medium hover:border-ask/50 hover:text-ask disabled:opacity-50">
-                    {busy === t.orderId ? '…' : 'Cancel'}
+                  <button type="button" onClick={() => void go(t.orderId, [cancelTriggerReq(t)])} disabled={!!busy} className={cn(rowButton, 'hover:border-ask/50 hover:text-ask')}>
+                    {busy === t.orderId ? 'Confirm in wallet' : 'Cancel'}
                   </button>
                 </span>
-              </td>
+              </Cell>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          )
+        })}
+      </Table>
     </>
   )
 }
@@ -104,59 +96,55 @@ export function TriggersTable({ account, kindOf, onlyMarket }: { account: Accoun
 export function TwapsTable({ account, perp }: { account: AccountResponse | null; perp: boolean }) {
   const seq = useSequence()
   const [busy, setBusy] = useState<string | null>(null)
-  if (!account) return <p className="p-6 text-center text-xs text-muted-foreground">Loading…</p>
+  if (!account) return <LoadingRows />
   const rows = (account.twaps ?? []).filter((t) => t.perp === perp)
-  if (!rows.length) return <p className="p-6 text-center text-xs text-muted-foreground">No TWAPs running.</p>
+  if (!rows.length) return <Blank title="No TWAPs running" />
   return (
     <>
-      {seq.error && <p className="px-3 py-1 text-xs text-ask">{seq.error}</p>}
-      <table className="num w-full text-xs">
-        <thead className="text-[11px] text-muted-foreground">
-          <tr className="text-right">
-            <th className="px-3 py-1.5 text-left font-medium">Market</th>
-            <th className="px-3 py-1.5 text-left font-medium">Side</th>
-            <th className="px-3 py-1.5 font-medium">Done</th>
-            <th className="px-3 py-1.5 font-medium">Slices</th>
-            <th className="px-3 py-1.5 font-medium">Next</th>
-            <th className="px-3 py-1.5" />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((t) => {
-            const next = secondsUntil(t.nextTime)
-            return (
-              <tr key={t.twapId} className="border-t text-right">
-                <td className="px-3 py-1.5 text-left">{t.perp ? t.market : `${t.tokenIn?.symbol ?? '?'} → ${t.tokenOut?.symbol ?? '?'}`}</td>
-                <td className={cn('px-3 py-1.5 text-left', t.side === 'sell' ? 'text-ask' : 'text-bid')}>
-                  {t.perp ? (t.side === 'buy' ? 'Buy' : 'Sell') : 'Swap'}
-                  {t.reduceOnly ? ' · reduce' : ''}
-                </td>
-                <td className="px-3 py-1.5">
-                  {fmtSize(t.done)} / {fmtSize(t.total)}
-                  {!t.perp && t.tokenOut && <span className="block text-[10px] text-muted-foreground">got {fixed(t.received, 6)} {t.tokenOut.symbol}</span>}
-                </td>
-                <td className="px-3 py-1.5">
-                  {t.slicesDone} / {t.slices}
-                </td>
-                <td className="px-3 py-1.5 text-muted-foreground">{next ? `${next}s` : 'this block'}</td>
-                <td className="px-3 py-1.5">
-                  <button
-                    onClick={async () => {
-                      setBusy(t.twapId)
-                      await seq.run([{ op: 'TWAP_CANCEL', params: { twap_id: t.twapId }, label: `Stop TWAP ${t.market}`, market: t.market }])
-                      setBusy(null)
-                    }}
-                    disabled={!!busy}
-                    className="rounded-md border px-2.5 py-0.5 text-[11px] font-medium hover:border-ask/50 hover:text-ask disabled:opacity-50"
-                  >
-                    {busy === t.twapId ? '…' : 'Stop'}
-                  </button>
-                </td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
+      {seq.error && <p className="border-b px-4 py-2 text-xs text-ask">{seq.error}</p>}
+      <Table head={[{ label: 'Market', left: true }, { label: 'Side', left: true }, { label: 'Progress', left: true }, { label: 'Done' }, { label: 'Next slice' }, { label: '' }]}>
+        {rows.map((t) => {
+          const next = secondsUntil(t.nextTime)
+          const pct = Number(t.total) > 0 ? Math.min(100, (Number(t.done) / Number(t.total)) * 100) : 0
+          return (
+            <tr key={t.twapId}>
+              <Cell left className="font-medium">{t.perp ? t.market : `${t.tokenIn?.symbol ?? '?'} → ${t.tokenOut?.symbol ?? '?'}`}</Cell>
+              <Cell left className={t.side === 'sell' ? 'text-ask' : 'text-bid'}>
+                {t.perp ? (t.side === 'buy' ? 'Buy' : 'Sell') : 'Swap'}
+                {t.reduceOnly ? ' · reduce' : ''}
+              </Cell>
+              <Cell left>
+                <span className="flex items-center gap-2.5">
+                  <span className="h-1 w-24 overflow-hidden rounded-full bg-foreground/10">
+                    <span className="block h-full rounded-full bg-foreground transition-[width] duration-700 ease-out-expo" style={{ width: `${pct}%` }} />
+                  </span>
+                  <span className="text-muted-foreground">
+                    {t.slicesDone} of {t.slices}
+                  </span>
+                </span>
+              </Cell>
+              <Cell title={!t.perp && t.tokenOut ? `Received ${fixed(t.received, 6)} ${t.tokenOut.symbol}` : undefined}>
+                {fmtSize(t.done)} / {fmtSize(t.total)}
+              </Cell>
+              <Cell className="text-muted-foreground">{next ? `${next}s` : 'this block'}</Cell>
+              <Cell>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setBusy(t.twapId)
+                    await seq.run([{ op: 'TWAP_CANCEL', params: { twap_id: t.twapId }, label: `Stop TWAP ${t.market}`, market: t.market }])
+                    setBusy(null)
+                  }}
+                  disabled={!!busy}
+                  className={cn(rowButton, 'hover:border-ask/50 hover:text-ask')}
+                >
+                  {busy === t.twapId ? 'Confirm in wallet' : 'Stop'}
+                </button>
+              </Cell>
+            </tr>
+          )
+        })}
+      </Table>
     </>
   )
 }

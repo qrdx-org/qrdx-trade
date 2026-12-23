@@ -580,6 +580,8 @@ export interface NodeTrigger {
   /** "position" for a position's TP/SL, which closes whatever the position is when it fires. */
   size: string
   limit_price: string | null
+  /** An `oco`'s take-profit price. qrdx-node 3.1 does not return it (docs/API.md "Triggers"). */
+  tp_price?: string | null
   reduce_only?: boolean
   escrowed?: string
   tif: string

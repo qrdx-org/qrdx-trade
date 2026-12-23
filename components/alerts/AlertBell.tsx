@@ -1,11 +1,12 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { Bell, BellRing, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { ArrowDown, ArrowUp, Bell, BellRing, X } from 'lucide-react'
+import { iconButton, Menu, Segment } from '@/components/motion'
 import { addAlert, onAlertsChange, readAlerts, removeAlert, type PriceAlert } from '@/lib/alerts'
-import { price as fmtPrice } from '@/lib/format'
-import { useNet } from '@/lib/wallet/WalletContext'
+import { percent, price as fmtPrice } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { useNet } from '@/lib/wallet/WalletContext'
 
 /**
  * Set a price alert on this market (lib/alerts.ts): above or below a price in the market's
@@ -13,24 +14,16 @@ import { cn } from '@/lib/utils'
  */
 export function AlertBell({ path, label, unit, priceRaw }: { path: string; label: string; unit: string; priceRaw: string | null }) {
   const { slot } = useNet()
-  const [open, setOpen] = useState(false)
   // Rendered only once the market has loaded in the browser, so storage can be read up front.
   const [alerts, setAlerts] = useState<PriceAlert[]>(() => (typeof window === 'undefined' ? [] : readAlerts()))
   const [direction, setDirection] = useState<'above' | 'below'>('above')
   const [price, setPrice] = useState('')
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(() => (typeof Notification === 'undefined' ? 'unsupported' : Notification.permission))
-  const box = useRef<HTMLDivElement>(null)
-
   useEffect(() => onAlertsChange(() => setAlerts(readAlerts())), [])
-  useEffect(() => {
-    if (!open) return
-    const close = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false)
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [open])
 
   const mine = alerts.filter((a) => a.path === path && a.slot === slot)
   const valid = /^\d*\.?\d+$/.test(price) && Number(price) > 0
+  const away = valid && Number(priceRaw) > 0 ? (Number(price) / Number(priceRaw) - 1) * 100 : null
   const add = async () => {
     if (!valid) return
     addAlert({ path, label, slot, direction, price })
@@ -39,69 +32,75 @@ export function AlertBell({ path, label, unit, priceRaw }: { path: string; label
   }
 
   return (
-    <div ref={box} className="relative shrink-0">
-      <button
-        type="button"
-        onClick={() => {
-          if (!open && priceRaw && !price) {
-            setPrice(String(Number(Number(priceRaw).toPrecision(6))))
-          }
-          setOpen(!open)
-        }}
-        className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        aria-label={mine.length ? `Price alerts (${mine.length})` : 'Set a price alert'}
-        title={mine.length ? `${mine.length} price alert${mine.length === 1 ? '' : 's'}` : 'Set a price alert'}
-        aria-expanded={open}
-      >
-        {mine.length ? <BellRing className="h-4 w-4 text-foreground" /> : <Bell className="h-4 w-4" />}
-      </button>
-      {open && (
-        <div className="absolute left-0 top-9 z-40 w-72 rounded-lg border bg-popover p-3 text-xs shadow-xl" role="dialog" aria-label="Price alerts">
-          <p className="mb-2 font-semibold">Alert on {label}</p>
-          <div className="mb-2 flex gap-1">
-            {(['above', 'below'] as const).map((d) => (
-              <button key={d} type="button" onClick={() => setDirection(d)} className={cn('flex-1 rounded-md border py-1 capitalize', direction === d ? 'border-foreground bg-accent font-medium' : 'text-muted-foreground')}>
-                {d}
-              </button>
-            ))}
-          </div>
-          <div className="flex gap-1.5">
+    <Menu
+      label="Price alerts"
+      onOpenChange={(o) => o && priceRaw && !price && setPrice(String(Number(Number(priceRaw).toPrecision(6))))}
+      trigger={
+        <button
+          type="button"
+          className={iconButton()}
+          aria-label={mine.length ? `Price alerts (${mine.length})` : 'Set a price alert'}
+          title={mine.length ? `${mine.length} price alert${mine.length === 1 ? '' : 's'}` : 'Set a price alert'}
+        >
+          {mine.length ? <BellRing className="text-foreground" /> : <Bell />}
+        </button>
+      }
+    >
+      <form className="w-72 p-1.5 text-xs" onSubmit={(e) => (e.preventDefault(), void add())}>
+        <p className="mb-3 flex items-baseline justify-between px-0.5">
+          <span className="text-sm font-medium">Alert on {label}</span>
+          {priceRaw && <span className="num text-[11px] text-muted-foreground">now {fmtPrice(priceRaw)}</span>}
+        </p>
+        <Segment
+          fill
+          label="Alert when the price goes"
+          value={direction}
+          onChange={(d) => setDirection(d as 'above' | 'below')}
+          options={[
+            { value: 'above', label: 'Goes above' },
+            { value: 'below', label: 'Goes below' },
+          ]}
+        />
+        <div className="mt-2 flex gap-1.5">
+          <label className="field flex h-9 min-w-0 flex-1 items-center gap-2 px-2.5">
             <input
               value={price}
               onChange={(e) => setPrice(e.target.value.replace(/[^0-9.]/g, ''))}
               inputMode="decimal"
               aria-label={`Alert price in ${unit}`}
-              placeholder={`Price in ${unit}`}
-              className="num h-8 min-w-0 flex-1 rounded-md border bg-background px-2"
+              placeholder="Price"
+              className="num min-w-0 flex-1 bg-transparent text-[13px]"
             />
-            <button type="button" onClick={() => void add()} disabled={!valid} className="h-8 rounded-md bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50">
-              Add
-            </button>
-          </div>
-          {priceRaw && <p className="mt-1 text-[10px] text-muted-foreground">Now {fmtPrice(priceRaw)} {unit}</p>}
-          {mine.length > 0 && (
-            <ul className="mt-2 space-y-1 border-t pt-2">
-              {mine.map((a) => (
-                <li key={a.id} className="flex items-center justify-between">
-                  <span className="num">
-                    {a.direction} {fmtPrice(a.price)} {unit}
-                  </span>
-                  <button type="button" onClick={() => removeAlert(a.id)} aria-label="Remove alert" className="text-muted-foreground hover:text-foreground">
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
-            {permission === 'denied'
-              ? 'Notifications are blocked for this site, so alerts show on the page only.'
-              : permission === 'unsupported'
-                ? 'This browser cannot show notifications; alerts show on the page.'
-                : 'Checked while a QRDX Trade tab is open. An alert fires once.'}
-          </p>
+            <span className="shrink-0 text-muted-foreground">{unit}</span>
+          </label>
+          <button type="submit" disabled={!valid} className="press h-9 rounded-full bg-primary px-4 font-medium text-primary-foreground disabled:opacity-40">
+            Add
+          </button>
         </div>
-      )}
-    </div>
+        <p className="num mt-1.5 h-4 px-0.5 text-[11px] text-muted-foreground">{away !== null && Math.abs(away) >= 0.005 ? `${percent(String(away))} from here` : ''}</p>
+        {mine.length > 0 && (
+          <ul className="mt-1 border-t">
+            {mine.map((a) => (
+              <li key={a.id} className="rise-in flex items-center gap-2 border-b py-2 pl-0.5">
+                {a.direction === 'above' ? <ArrowUp className="h-3 w-3 text-bid" /> : <ArrowDown className="h-3 w-3 text-ask" />}
+                <span className="num flex-1">
+                  {fmtPrice(a.price)} <span className="text-muted-foreground">{unit}</span>
+                </span>
+                <button type="button" onClick={() => removeAlert(a.id)} aria-label="Remove alert" className={cn(iconButton(), 'h-6 w-6')}>
+                  <X />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="mt-2 px-0.5 text-[11px] leading-relaxed text-muted-foreground">
+          {permission === 'denied'
+            ? 'Notifications are blocked for this site, so alerts show on the page only.'
+            : permission === 'unsupported'
+              ? 'This browser cannot show notifications; alerts show on the page.'
+              : 'Checked while a QRDX Trade tab is open. An alert fires once.'}
+        </p>
+      </form>
+    </Menu>
   )
 }

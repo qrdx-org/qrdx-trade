@@ -31,20 +31,20 @@ interface AssetDetail extends ApiAsset {
 /** The Info tab: both tokens of the market as the chain records them, and its pools. */
 export function MarketInfo({ base, quote, pools }: { base: ApiAsset; quote: ApiAsset; pools: PoolSummary[] }) {
   return (
-    <div className="grid gap-3 p-3 md:grid-cols-[1fr_1fr_1.1fr]">
+    <div className="grid gap-px bg-border md:grid-cols-[1fr_1fr_1.1fr]">
       <AssetCard asset={base} />
       <AssetCard asset={quote} />
-      <div className="rounded-lg border p-3">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Pools</h4>
+      <div className="bg-card p-4">
+        <h4 className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">Pools</h4>
         {pools.length === 0 ? (
           <p className="mt-3 text-xs text-muted-foreground">No pool for this pair yet.</p>
         ) : (
           <ul className="mt-2 space-y-1">
             {pools.map((p) => (
               <li key={p.poolId}>
-                <Link href={`/pools/${p.poolId}`} className="flex items-center justify-between rounded-md px-2 py-1.5 text-xs hover:bg-accent">
+                <Link href={`/pools/${p.poolId}`} className="flex items-center justify-between rounded-md px-2 py-2 text-xs transition-colors hover:bg-foreground/[0.05]">
                   <span className="flex items-center gap-2">
-                    <span className="rounded bg-muted px-1.5 py-0.5 font-medium">{(Number(p.feeRate) * 100).toFixed(2).replace(/\.?0+$/, '')}%</span>
+                    <span className="num font-medium">{(Number(p.feeRate) * 100).toFixed(2).replace(/\.?0+$/, '')}%</span>
                     <span className="font-mono text-muted-foreground">{p.poolId.slice(0, 10)}…</span>
                   </span>
                   <span className="num text-muted-foreground">
@@ -69,11 +69,11 @@ function AssetCard({ asset }: { asset: ApiAsset }) {
   const { data } = useApi<AssetDetail>(asset.listed ? `${apiBase}/assets/${asset.segment}` : null, 60_000)
   const t = data?.token
   return (
-    <div className="rounded-lg border p-3">
+    <div className="bg-card p-4">
       <div className="flex items-center gap-2.5">
         <TokenBadge asset={asset} size="lg" />
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-sm font-semibold">
+          <div className="flex items-center gap-1.5 text-sm font-medium">
             {asset.name}
             {asset.verified ? (
               <BadgeCheck className="h-3.5 w-3.5 text-primary" aria-label="Verified" />

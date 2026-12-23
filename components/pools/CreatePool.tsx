@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { ChevronDown } from 'lucide-react'
+import { Eyebrow, PageHeader } from '@/components/motion'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { TokenPicker } from '@/components/swap/SwapCard'
@@ -92,7 +93,7 @@ export function CreatePool() {
         label: `Create ${A.symbol}/${B.symbol} pool (${FEE_TIERS.find((f) => f.tier === feeTier)?.rate})`,
       })
       setTx(res.txHash)
-      setMsg({ ok: true, text: 'Submitted. The pool exists once the next block includes it (~3 min).' })
+      setMsg({ ok: true, text: 'Submitted. The pool exists as soon as the next block includes it.' })
     } catch (e) {
       setMsg({ ok: false, text: (e as Error).message })
     } finally {
@@ -101,24 +102,18 @@ export function CreatePool() {
   }
 
   return (
-    <main className="mx-auto mt-8 w-full max-w-md px-3">
-      <Link href="/pools" className="text-xs text-muted-foreground hover:underline">
-        ← Pools
-      </Link>
-      <section className="mt-2 rounded-xl border bg-card p-4">
-        <h1 className="text-lg font-semibold">New pool</h1>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Creates the pool and the pair&apos;s order book. Add liquidity from the pool&apos;s page once it exists. To launch a
-          new coin with a market in one go, use <Link href="/launch" className="underline">Launch</Link>.
-        </p>
-        <div className="mt-4 grid grid-cols-2 gap-2">
+    <main>
+      <PageHeader back={{ href: '/pools', label: 'Pools' }} title={[{ text: 'Open a' }, { text: 'market', serif: true }]} text={<>This creates the pool and the pair’s order book. Add liquidity from the pool’s page once it exists. To launch a new coin with a market in one go, use <Link href="/launch" className="text-foreground underline decoration-foreground/25 underline-offset-4 transition-colors hover:decoration-foreground">Launch</Link>.</>} />
+      <section className="mx-auto mt-10 w-[calc(100%-2rem)] max-w-lg rounded-xl border bg-card p-5 sm:p-6">
+        <Eyebrow>Pair</Eyebrow>
+        <div className="mt-3 grid grid-cols-2 gap-2">
           {(
             [
               ['a', A],
               ['b', B],
             ] as const
           ).map(([k, asset]) => (
-            <button key={k} onClick={() => setPicking(k)} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm hover:bg-accent">
+            <button key={k} onClick={() => setPicking(k)} className="press flex h-12 items-center gap-2 rounded-lg border px-3 text-sm hover:border-foreground/30">
               <TokenBadge asset={asset} size="sm" />
               <span className="truncate">{asset?.symbol ?? 'Select token'}</span>
               <ChevronDown className="ml-auto h-3.5 w-3.5 text-muted-foreground" />
@@ -131,21 +126,29 @@ export function CreatePool() {
           </p>
         ))}
 
-        <div className="mt-4 text-xs text-muted-foreground">Fee tier</div>
-        <div className="mt-1 grid grid-cols-4 gap-1">
+        <Eyebrow className="mt-6">Fee tier</Eyebrow>
+        <div className="mt-3 grid grid-cols-4 gap-2" role="radiogroup" aria-label="Fee tier">
           {FEE_TIERS.map((f) => {
             const exists = (existing.data?.pools ?? []).some((p) => p.feeTier === f.tier)
             return (
-              <button key={f.tier} onClick={() => setFeeTier(f.tier)} className={cn('rounded border py-1 text-xs', feeTier === f.tier ? 'border-primary bg-accent' : 'text-muted-foreground', exists && 'line-through')} title={exists ? 'Already exists' : undefined}>
+              <button
+                key={f.tier}
+                type="button"
+                role="radio"
+                aria-checked={feeTier === f.tier}
+                onClick={() => setFeeTier(f.tier)}
+                title={exists ? 'Already exists' : undefined}
+                className={cn('press num h-10 rounded-lg border text-[13px]', feeTier === f.tier ? 'border-foreground font-medium' : 'text-muted-foreground hover:border-foreground/30 hover:text-foreground', exists && 'line-through')}
+              >
                 {f.rate}
               </button>
             )
           })}
         </div>
 
-        <label className="mt-4 block">
-          <span className="text-xs text-muted-foreground">Starting price: 1 {A?.symbol ?? 'A'} =</span>
-          <div className="mt-1 flex items-center gap-2">
+        <label className="mt-6 block">
+          <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">Starting price: 1 {A?.symbol ?? 'A'} =</span>
+          <div className="mt-3 flex items-center gap-2">
             <Input value={price} onChange={(e) => setPrice(e.target.value.trim())} inputMode="decimal" className="tabular" />
             <span className="text-sm">{B?.symbol ?? 'B'}</span>
           </div>
@@ -155,28 +158,28 @@ export function CreatePool() {
           </span>
         </label>
 
-        <div className="mt-4 text-xs text-muted-foreground">Pool cost</div>
-        <div className="mt-1 space-y-1">
+        <Eyebrow className="mt-6">Pool cost</Eyebrow>
+        <div className="mt-3 space-y-2">
           {poolCosts.map((p) => (
-            <label key={p.type} className={cn('flex cursor-pointer gap-2 rounded border p-2 text-xs', poolType === p.type && 'border-primary bg-accent/50')}>
-              <input type="radio" checked={poolType === p.type} onChange={() => setPoolType(p.type)} />
+            <label key={p.type} className={cn('flex cursor-pointer gap-3 rounded-lg border p-3 text-xs transition-colors hover:border-foreground/30', poolType === p.type && 'border-foreground')}>
+              <input type="radio" className="mt-0.5 accent-[hsl(var(--foreground))]" checked={poolType === p.type} onChange={() => setPoolType(p.type)} />
               <span>
-                <b>{p.label}</b>
-                <span className="block text-muted-foreground">{p.detail}</span>
+                <span className="text-[13px] font-medium">{p.label}</span>
+                <span className="mt-0.5 block leading-relaxed text-muted-foreground">{p.detail}</span>
               </span>
             </label>
           ))}
         </div>
 
-        <div className="mt-4">
+        <div className="mt-7">
           {!w.trader ? (
-            <ConnectButton className="w-full" />
+            <ConnectButton className="h-12 w-full justify-center text-[15px]" />
           ) : poolId ? (
-            <Button className="w-full" asChild>
+            <Button className="h-12 w-full text-[15px]" asChild>
               <Link href={`/pools/${poolId}`}>Add liquidity to the new pool</Link>
             </Button>
           ) : (
-            <Button className="w-full" disabled={!!problem || busy || !!tx || !w.rightNetwork} onClick={submit}>
+            <Button className="h-12 w-full text-[15px]" disabled={!!problem || busy || !!tx || !w.rightNetwork} onClick={submit}>
               {busy ? 'Confirm in wallet…' : tx ? 'Waiting for the block…' : problem ?? `Create pool · ${Number(cost.qrdx).toLocaleString('en-US')} QRDX`}
             </Button>
           )}

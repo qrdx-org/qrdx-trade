@@ -1,107 +1,155 @@
 'use client'
 
 import Link from 'next/link'
-import { useState } from 'react'
-import { CheckCircle2, Clock, ExternalLink, Wallet, XCircle } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { PanelTabs } from '@/components/trade/Panel'
-import { ConnectDialog } from '@/components/wallet/ConnectButton'
-import { TokenBadge } from '@/components/trade/TokenBadge'
+import { useMemo, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { CloseEditor } from '@/components/chart/LevelEditor'
+import type { ChartPosition } from '@/components/chart/types'
+import { LineTabs, Menu, TxMark } from '@/components/motion'
+import type { DockTab } from '@/components/terminal/Terminal'
 import { ExplorerLink } from '@/components/trade/ExplorerLink'
-import { fixed, price as fmtPrice, size as fmtSize, timeAgo } from '@/lib/format'
-import type { AccountResponse } from '@/lib/types'
+import { AmendOrder, TableBar, useSequence } from '@/components/trade/OrderManage'
+import { Filled } from '@/components/trade/PerpTables'
+import { Blank, Cell, LoadingRows, rowButton, Table } from '@/components/trade/table'
+import { TokenBadge } from '@/components/trade/TokenBadge'
+import { ConnectButton } from '@/components/wallet/ConnectButton'
+import { moveAt, signedMoney, signedPercent } from '@/lib/chart/levels'
+import { dec, mul, str } from '@/lib/decimal'
+import { fixed, price as fmtPrice, size as fmtSize, timeAgo, tone } from '@/lib/format'
+import { useFeatures } from '@/lib/hooks/useFeatures'
+import { orderMarket, spotLimitParams } from '@/lib/orders'
+import type { AccountResponse, PnlResponse } from '@/lib/types'
 import { usePendingTxs } from '@/lib/wallet/pending'
 import { useNet, useWallet } from '@/lib/wallet/WalletContext'
 import { cn } from '@/lib/utils'
-import { orderMarket, spotLimitParams } from '@/lib/orders'
-import { useFeatures } from '@/lib/hooks/useFeatures'
-import { AmendOrder, CancelAll, useSequence } from '@/components/trade/OrderManage'
 
-export type AccountTab = {
-  id: string
-  label: string
-  render: () => React.ReactNode
-  /** Shown without a wallet (market info). */
+export type AccountTab = DockTab & {
+  /** Shown without a wallet (market info, scripts). */
   public?: boolean
 }
 
-/** Tabbed panel under the chart. Spot and perps pass their own tabs; Transactions is shared. */
-export function AccountPanel({ tabs, extra }: { tabs: AccountTab[]; extra?: AccountTab[] }) {
+/** A page's own tabs, then Transactions, then `extra`; the ones about an account ask for a wallet first. */
+export function useAccountTabs(tabs: AccountTab[], extra: AccountTab[] = []): DockTab[] {
   const w = useWallet()
   const { slot } = useNet()
   const { txs, pending } = usePendingTxs(w.trader, slot)
-  const [dialog, setDialog] = useState(false)
-  const all: AccountTab[] = [
-    ...tabs,
-    {
-      id: 'txs',
-      label: `Transactions${pending ? ` (${pending})` : ''}`,
-      render: () => <Transactions txs={txs} />,
-    },
-    ...(extra ?? []),
-  ]
+  const all: AccountTab[] = [...tabs, { id: 'txs', label: 'Transactions', count: pending, render: () => <Transactions txs={txs} /> }, ...extra]
+  return all.map((t) => (w.trader || t.public ? t : { ...t, count: undefined, render: () => <NoWallet /> }))
+}
+
+function NoWallet() {
+  return (
+    <Blank title="Your side of the market" action={<ConnectButton className="h-9 rounded-full px-5" />}>
+      Connect the QRDX Wallet to see what you hold, your orders and what you have sent, here and on the chart.
+    </Blank>
+  )
+}
+
+/** Those tabs in a panel of their own (the portfolio page). */
+export function AccountPanel({ tabs, extra }: { tabs: AccountTab[]; extra?: AccountTab[] }) {
+  const all = useAccountTabs(tabs, extra)
   const [tab, setTab] = useState(all[0].id)
   const current = all.find((t) => t.id === tab) ?? all[0]
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PanelTabs tabs={all.map((t) => ({ id: t.id, label: t.label }))} value={current.id} onChange={setTab} />
-      <div className="min-h-0 flex-1 overflow-auto">
-        {!w.trader && !current.public ? (
-          <div className="flex h-full min-h-[160px] flex-col items-center justify-center gap-3 p-6 text-center">
-            <Wallet className="h-6 w-6 text-muted-foreground/60" />
-            <p className="text-xs text-muted-foreground">Connect the QRDX Wallet to see your balances, orders and transactions.</p>
-            <Button size="sm" variant="outline" onClick={() => setDialog(true)}>
-              Connect wallet
-            </Button>
-            <ConnectDialog open={dialog} onOpenChange={setDialog} />
-          </div>
-        ) : (
-          current.render()
-        )}
+      <div className="h-11 shrink-0 border-b">
+        <LineTabs label="Account" tabs={all.map(({ id, label, count }) => ({ id, label, count }))} value={current.id} onChange={setTab} />
+      </div>
+      <div key={current.id} className="swap-in min-h-0 flex-1 overflow-auto">
+        {current.render()}
       </div>
     </div>
   )
 }
 
 export function BalancesTable({ account }: { account: AccountResponse | null }) {
-  if (!account) return <Loading />
+  if (!account) return <LoadingRows />
+  if (!account.balances.length) return <Blank title="Nothing here yet">Send tokens to this account, or swap into one, and they show up here.</Blank>
   return (
-    <table className="num w-full text-xs">
-      <thead className="sticky top-0 bg-card text-[11px] text-muted-foreground">
-        <tr className="text-right">
-          <th className="px-3 py-2 text-left font-medium">Asset</th>
-          <th className="px-3 py-2 font-medium">Available</th>
-          <th className="px-3 py-2 font-medium">In orders</th>
-          <th className="px-3 py-2 text-left font-medium hidden md:table-cell">Token</th>
+    <Table minWidth={520} head={[{ label: 'Asset', left: true }, { label: 'Available' }, { label: 'In orders' }, { label: 'Total' }, { label: 'Token', left: true, className: 'hidden md:table-cell' }]}>
+      {account.balances.map((b) => (
+        <tr key={b.asset.segment}>
+          <Cell left>
+            <span className="flex items-center gap-2.5 font-medium">
+              <TokenBadge asset={b.asset} size="sm" />
+              {b.asset.symbol}
+              {!b.asset.verified && <span className="text-[11px] font-normal text-warn">unverified</span>}
+            </span>
+          </Cell>
+          <Cell>{fmtSize(b.balance)}</Cell>
+          <Cell className="text-muted-foreground">{fmtSize(b.inOrders)}</Cell>
+          <Cell className="font-medium">{fmtSize(str(dec(b.balance) + dec(b.inOrders)))}</Cell>
+          <Cell left className="hidden font-mono text-muted-foreground md:table-cell">
+            {b.asset.address ? b.asset.address === 'QRDX' ? 'native' : <ExplorerLink id={b.asset.address} label={`${b.asset.address.slice(0, 10)}…`} className="font-mono" /> : 'not on this network'}
+          </Cell>
         </tr>
-      </thead>
-      <tbody>
-        {account.balances.map((b) => (
-          <tr key={b.asset.segment} className="border-t text-right">
-            <td className="px-3 py-1.5 text-left">
-              <span className="flex items-center gap-2">
-                <TokenBadge asset={b.asset} size="xs" />
-                {b.asset.symbol}
-                {!b.asset.verified && <span className="text-[10px] text-warn">unverified</span>}
-              </span>
-            </td>
-            <td className="px-3 py-1.5">{fmtSize(b.balance)}</td>
-            <td className="px-3 py-1.5 text-muted-foreground">{fmtSize(b.inOrders)}</td>
-            <td className="px-3 py-1.5 text-left font-mono text-muted-foreground hidden md:table-cell">
-              {b.asset.address ? (
-                b.asset.address === 'QRDX' ? (
-                  'native'
-                ) : (
-                  <ExplorerLink id={b.asset.address} label={`${b.asset.address.slice(0, 10)}…`} className="font-mono" />
-                )
+      ))}
+    </Table>
+  )
+}
+
+/**
+ * What the account bought on spot markets and still holds, against what it paid
+ * (`/accounts/{a}/pnl`: its own trades). The market on screen can be sold from here.
+ */
+export function HoldingsTable({ pnl, path, position, unit }: { pnl: PnlResponse | null; path: string; position: ChartPosition | null; unit: string }) {
+  const rows = useMemo(
+    () => (pnl?.markets ?? []).filter((m) => m.kind === 'spot' && dec(m.position) > 0n).sort((a, b) => Number(b.path === path) - Number(a.path === path) || Number(b.volumeUsd ?? 0) - Number(a.volumeUsd ?? 0)),
+    [pnl, path]
+  )
+  if (!pnl) return <LoadingRows />
+  if (!rows.length) return <Blank title="Nothing bought yet">What you buy on a spot market shows here at what you paid, and as a line on its chart you can drag a take profit and stop loss from.</Blank>
+  return (
+    <Table minWidth={820} head={[{ label: 'Market', left: true }, { label: 'Bought and held' }, { label: 'Avg. cost' }, { label: 'Last' }, { label: 'Value' }, { label: 'Unrealized' }, { label: 'Realized' }, { label: '' }]}>
+      {rows.map((m) => {
+        const here = m.path === path && position
+        const size = here ? here.size : m.position
+        const last = here ? here.last : m.last
+        const unrealized = here ? here.pnl : m.unrealized
+        return (
+          <tr key={m.path}>
+            <Cell left className="font-medium">
+              <Link href={m.path} className="hover:underline">
+                {m.market}
+              </Link>
+            </Cell>
+            <Cell>
+              {fmtSize(size)} <span className="text-muted-foreground">{m.positionSymbol}</span>
+            </Cell>
+            <Cell>{fmtPrice(m.avgCost)}</Cell>
+            <Cell>{fmtPrice(last)}</Cell>
+            <Cell>
+              {last ? fixed(str(mul(dec(size), dec(last))), 2) : '—'} <span className="text-muted-foreground">{m.unit}</span>
+            </Cell>
+            <Cell className={cn('font-medium', tone(unrealized))}>
+              {signedMoney(unrealized, '')}
+              {last && m.avgCost && Number(m.avgCost) > 0 && <span className="block text-[11px] font-normal">{signedPercent(moveAt(last, m.avgCost, true))}</span>}
+            </Cell>
+            <Cell className={tone(m.realized)}>{signedMoney(m.realized, '')}</Cell>
+            <Cell>
+              {here?.close ? (
+                <Menu
+                  label={`Sell ${m.positionSymbol}`}
+                  align="end"
+                  side="top"
+                  trigger={
+                    <button type="button" className={rowButton}>
+                      Sell <ChevronDown className="h-3 w-3 text-muted-foreground" />
+                    </button>
+                  }
+                >
+                  {(close) => <CloseEditor position={here} unit={unit} onDone={close} />}
+                </Menu>
               ) : (
-                'not on this network'
+                <Link href={m.path} className={rowButton}>
+                  Open
+                </Link>
               )}
-            </td>
+            </Cell>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        )
+      })}
+    </Table>
   )
 }
 
@@ -109,9 +157,9 @@ export function SpotOrdersTable({ account, onlyMarket }: { account: AccountRespo
   const seq = useSequence()
   const { trading } = useFeatures()
   const [busy, setBusy] = useState<string | null>(null)
-  if (!account) return <Loading />
+  if (!account) return <LoadingRows />
   const orders = onlyMarket ? account.spotOrders.filter((o) => o.market === onlyMarket) : account.spotOrders
-  if (!orders.length) return <p className="p-6 text-center text-xs text-muted-foreground">No open orders{onlyMarket ? ' on this market' : ''}.</p>
+  if (!orders.length) return <Blank title={`No open orders${onlyMarket ? ' on this market' : ''}`}>A limit order that does not fill at once rests here and as a line on the chart. Drag the line to move it.</Blank>
   type Order = AccountResponse['spotOrders'][number]
   const cancelReq = (o: Order) => ({
     op: 'CANCEL_ORDER',
@@ -153,93 +201,76 @@ export function SpotOrdersTable({ account, onlyMarket }: { account: AccountRespo
   }
   return (
     <>
-      {(seq.error || orders.length > 1) && (
-        <div className="flex items-center justify-between gap-3 px-3 py-1.5">
-          <span className="text-xs text-ask">{seq.error}</span>
-          <CancelAll count={orders.length} busy={busy === '*' ? seq.progress : null} onConfirm={async () => {
-            setBusy('*')
-            await seq.run(orders.map(cancelReq), `Cancel ${orders.length} spot orders`)
-            setBusy(null)
-          }} />
-        </div>
-      )}
-      <table className="num w-full text-xs">
-        <thead className="sticky top-0 bg-card text-[11px] text-muted-foreground">
-          <tr className="text-right">
-            <th className="px-3 py-2 text-left font-medium">Market</th>
-            <th className="px-3 py-2 text-left font-medium">Side</th>
-            <th className="px-3 py-2 font-medium">Price</th>
-            <th className="px-3 py-2 font-medium">Size</th>
-            <th className="px-3 py-2 font-medium">Filled</th>
-            <th className="px-3 py-1" />
+      <TableBar
+        error={seq.error}
+        count={orders.length}
+        busy={busy === '*' ? seq.progress : null}
+        onCancelAll={async () => {
+          setBusy('*')
+          await seq.run(orders.map(cancelReq), `Cancel ${orders.length} spot orders`)
+          setBusy(null)
+        }}
+      />
+      <Table head={[{ label: 'Market', left: true }, { label: 'Side', left: true }, { label: 'Price' }, { label: 'Size' }, { label: 'Filled' }, { label: 'Value' }, { label: '' }]}>
+        {orders.map((o) => (
+          <tr key={o.orderId}>
+            <Cell left className="font-medium">
+              {o.path ? (
+                <Link href={o.path} className="hover:underline">
+                  {o.market}
+                </Link>
+              ) : (
+                o.market
+              )}
+            </Cell>
+            <Cell left className={o.side === 'buy' ? 'text-bid' : 'text-ask'}>{o.side === 'buy' ? 'Buy' : 'Sell'}</Cell>
+            <Cell>{fmtPrice(o.price)}</Cell>
+            <Cell>
+              {fmtSize(o.amount)} <span className="text-muted-foreground">{o.base.symbol}</span>
+            </Cell>
+            <Cell>
+              <Filled done={o.filled} of={o.amount} />
+            </Cell>
+            <Cell className="text-muted-foreground">
+              {fixed(str(mul(dec(o.price), dec(o.remaining))), 2)} {o.quote.symbol}
+            </Cell>
+            <Cell>
+              <span className="inline-flex items-center gap-1.5">
+                {o.base.address && o.quote.address && <AmendOrder price={o.price} size={o.remaining} unit={o.quote.symbol} sizeUnit={o.base.symbol} busy={!!busy} onSubmit={(p, sz) => void amend(o, p, sz)} />}
+                <button type="button" onClick={() => void cancel(o)} disabled={!!busy} className={cn(rowButton, 'hover:border-ask/50 hover:text-ask')}>
+                  {busy === o.orderId ? 'Confirm in wallet' : 'Cancel'}
+                </button>
+              </span>
+            </Cell>
           </tr>
-        </thead>
-        <tbody>
-          {orders.map((o) => (
-            <tr key={o.orderId} className="border-t text-right">
-              <td className="px-3 py-1.5 text-left">
-                {o.path ? <Link href={o.path} className="hover:underline">{o.market}</Link> : o.market}
-              </td>
-              <td className={cn('px-3 py-1.5 text-left capitalize', o.side === 'buy' ? 'text-bid' : 'text-ask')}>{o.side}</td>
-              <td className="px-3 py-1.5">{fmtPrice(o.price)}</td>
-              <td className="px-3 py-1.5">{fmtSize(o.amount)}</td>
-              <td className="px-3 py-1.5 text-muted-foreground">{fmtSize(o.filled)}</td>
-              <td className="relative px-3 py-1.5">
-                <span className="inline-flex items-center gap-1.5">
-                  {o.base.address && o.quote.address && (
-                    <AmendOrder price={o.price} size={o.remaining} sizeLabel={`Size (${o.base.symbol})`} busy={!!busy} onSubmit={(p, sz) => void amend(o, p, sz)} />
-                  )}
-                  <button
-                    onClick={() => cancel(o)}
-                    disabled={!!busy}
-                    className="rounded-md border px-2.5 py-0.5 text-[11px] font-medium transition-colors hover:border-ask/50 hover:text-ask disabled:opacity-50"
-                  >
-                    {busy === o.orderId ? '…' : 'Cancel'}
-                  </button>
-                </span>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+        ))}
+      </Table>
     </>
   )
 }
 
 function Transactions({ txs }: { txs: ReturnType<typeof usePendingTxs>['txs'] }) {
-  if (!txs.length) return <p className="p-6 text-center text-xs text-muted-foreground">Nothing submitted from this browser yet.</p>
+  if (!txs.length) return <Blank title="Nothing sent yet">What you sign from this browser is listed here, with the block that carried it out.</Blank>
   return (
-    <table className="w-full text-xs">
-      <tbody>
-        {txs.map((t) => (
-          <tr key={t.txHash} className="border-t align-top">
-            <td className="px-3 py-1.5 w-6">
-              {t.status === 'pending' ? (
-                <Clock className="h-3.5 w-3.5 text-warn" />
-              ) : t.status === 'success' ? (
-                <CheckCircle2 className="h-3.5 w-3.5 text-bid" />
-              ) : (
-                <XCircle className="h-3.5 w-3.5 text-ask" />
-              )}
-            </td>
-            <td className="px-1 py-1.5">
-              <div>{t.label}</div>
-              <div className="text-muted-foreground">
-                {t.status === 'pending'
-                  ? 'Waiting for a block'
-                  : t.status === 'success'
-                    ? `Executed in block ${t.blockHeight}${describeResult(t.result)}`
-                    : `Failed in block ${t.blockHeight}: ${t.error}`}
-              </div>
-            </td>
-            <td className="px-3 py-1.5 text-right text-muted-foreground whitespace-nowrap">
-              {timeAgo(t.submittedAt)}
-              <ExplorerLink kind="tx" id={t.txHash} className="ml-2" />
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <ul className="text-xs">
+      {txs.map((t) => (
+        <li key={t.txHash} className="flex items-start gap-3 border-b border-foreground/[0.06] px-4 py-2.5 transition-colors hover:bg-foreground/[0.03]">
+          <span className="mt-px">
+            <TxMark status={t.status} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block break-words font-medium leading-snug">{t.label}</span>
+            <span className={cn('num mt-0.5 block break-words leading-relaxed', t.status === 'failed' ? 'text-ask' : 'text-muted-foreground')}>
+              {t.status === 'pending' ? 'Waiting for a block' : t.status === 'success' ? `Done in block ${t.blockHeight?.toLocaleString() ?? ''}${describeResult(t.result)}` : `Refused in block ${t.blockHeight?.toLocaleString() ?? ''}: ${t.error}`}
+            </span>
+          </span>
+          <span className="num shrink-0 whitespace-nowrap text-muted-foreground">
+            {timeAgo(t.submittedAt)}
+            <ExplorerLink kind="tx" id={t.txHash} className="ml-2" />
+          </span>
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -249,8 +280,4 @@ function describeResult(r: Record<string, unknown> | undefined): string {
   if (typeof r.filled === 'string') return ` · filled ${fmtSize(r.filled)}${r.order_id ? ` · order ${String(r.order_id).slice(0, 8)}` : ''}`
   if (Array.isArray(r.fills)) return ` · ${r.fills.length} fill${r.fills.length === 1 ? '' : 's'}${r.resting ? ', rest on book' : ''}`
   return ''
-}
-
-function Loading() {
-  return <p className="p-6 text-center text-xs text-muted-foreground">Loading…</p>
 }

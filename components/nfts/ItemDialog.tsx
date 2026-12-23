@@ -53,7 +53,7 @@ export function ItemDialog({ collection, tokenId, onClose, onChanged }: { collec
               {meta?.attributes && meta.attributes.length > 0 && (
                 <div className="mt-3 grid grid-cols-2 gap-1.5">
                   {meta.attributes.slice(0, 16).map((a, i) => (
-                    <div key={i} className="rounded-md border bg-muted/40 px-2 py-1.5 text-[11px]">
+                    <div key={i} className="rounded-lg border px-2.5 py-2 text-[11px]">
                       <div className="truncate text-muted-foreground">{a.trait_type ?? 'trait'}</div>
                       <div className="truncate font-medium">{String(a.value ?? '')}</div>
                     </div>
@@ -66,13 +66,13 @@ export function ItemDialog({ collection, tokenId, onClose, onChanged }: { collec
                 <Link href={`/nfts/${d.collection.collection}`} className="text-xs text-muted-foreground hover:underline">
                   {d.collection.name}
                 </Link>
-                <h2 className="text-xl font-semibold tracking-tight">{name}</h2>
+                <h2 className="text-xl font-medium tracking-tight">{name}</h2>
                 {meta?.description && <p className="mt-1 whitespace-pre-line text-xs text-muted-foreground">{meta.description}</p>}
               </div>
               <dl className="space-y-1 text-xs">
                 <Row k="Owner" v={mine ? 'You' : shortAddr(item.owner)} link={item.owner} />
                 <Row k="Token id" v={`#${item.token_id}`} />
-                <Row k="Royalty" v={d.collection.royalty_bps ? `${(d.collection.royalty_bps / 100).toFixed(2)} % to the creator` : 'None'} />
+                <Row k="Royalty" v={d.collection.royalty_bps ? `${(d.collection.royalty_bps / 100).toFixed(2)}% to the creator` : 'None'} />
                 {d.collection.non_transferable && <Row k="Transfers" v="Soulbound: it can never move" />}
               </dl>
 
@@ -81,7 +81,7 @@ export function ItemDialog({ collection, tokenId, onClose, onChanged }: { collec
 
               {d.history.length > 0 && (
                 <div>
-                  <p className="mb-1 text-xs font-semibold">History</p>
+                  <p className="mb-1 text-xs font-medium">History</p>
                   <ul className="divide-y rounded-md border text-[11px]">
                     {d.history.slice(0, 12).map((h) => (
                       <li key={`${h.tx}:${h.kind}`} className="flex items-center justify-between gap-2 px-2 py-1.5">
@@ -135,14 +135,14 @@ function ListingPanel({ d, item, mine, name, actions }: { d: ItemResponse; item:
   const royalty = d.collection.royalty_bps
 
   if (!d.market)
-    return <p className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground">Listing and buying open once the NFT market contract is deployed on this network.</p>
+    return <p className="rounded-lg border p-3 text-xs text-muted-foreground">Listing and buying open once the NFT market contract is deployed on this network.</p>
 
   return (
     <div className="space-y-2 rounded-lg border p-3">
       {listing ? (
         <div>
           <div className="text-[11px] text-muted-foreground">{listing.live ? 'Price' : 'Stale listing'}</div>
-          <div className="num text-2xl font-semibold">
+          <div className="num text-2xl font-medium">
             {listing.priceDisplay} <span className="text-base font-medium">{listingCurrency?.symbol}</span>
           </div>
           {!listing.live && (
@@ -150,7 +150,7 @@ function ListingPanel({ d, item, mine, name, actions }: { d: ItemResponse; item:
               {sameAccount(item.owner, listing.seller) ? 'The market is no longer approved to move it, so it cannot sell until the owner approves it again.' : 'Its seller no longer owns it, so it cannot sell. Anyone can clear it.'}
             </p>
           )}
-          {listing.live && royalty > 0 && <p className="text-[11px] text-muted-foreground">Includes a {(royalty / 100).toFixed(2)} % royalty to the creator.</p>}
+          {listing.live && royalty > 0 && <p className="text-[11px] text-muted-foreground">Includes a {(royalty / 100).toFixed(2)}% royalty to the creator.</p>}
         </div>
       ) : (
         <p className="text-xs text-muted-foreground">{soulbound ? 'Soulbound: it cannot be sold.' : mine ? 'Not listed.' : 'Not for sale.'}</p>
@@ -190,7 +190,7 @@ function ListingPanel({ d, item, mine, name, actions }: { d: ItemResponse; item:
               {units != null && units > 0n && (
                 <p className="text-[11px] text-muted-foreground">
                   You receive {display((units - (units * BigInt(royalty)) / 10_000n).toString(), c.decimals)} {c.symbol}
-                  {royalty ? ` after the ${(royalty / 100).toFixed(2)} % royalty` : ''}.{!approved && ' The wallet first asks you to let the market move NFTs of this collection: it can move one only when it sells.'}
+                  {royalty ? ` after the ${(royalty / 100).toFixed(2)}% royalty` : ''}.{!approved && ' The wallet first asks you to let the market move NFTs of this collection: it can move one only when it sells.'}
                 </p>
               )}
               {priceError && <p className="text-[11px] text-ask">{priceError}</p>}

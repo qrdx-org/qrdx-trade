@@ -13,7 +13,7 @@ import { useWallet } from '@/lib/wallet/WalletContext'
 import { cn } from '@/lib/utils'
 
 const short = (a: string) => `${a.slice(0, 8)}…${a.slice(-4)}`
-const pct = (r: string | undefined) => (r === undefined ? '—' : `${(Number(r) * 100).toFixed(3)} %`)
+const pct = (r: string | undefined) => (r === undefined ? '—' : `${(Number(r) * 100).toFixed(3)}%`)
 
 /** One action at a time, with its outcome under it. */
 function useAction() {
@@ -40,7 +40,7 @@ function useAction() {
 function Card({ icon: Icon, title, sub, children }: { icon: typeof Layers; title: string; sub: string; children: React.ReactNode }) {
   return (
     <section className="rounded-xl border bg-card p-4">
-      <h2 className="flex items-center gap-2 text-sm font-semibold">
+      <h2 className="flex items-center gap-2 text-sm font-medium">
         <Icon className="h-4 w-4 text-muted-foreground" /> {title}
       </h2>
       <p className="mt-0.5 text-xs text-muted-foreground">{sub}</p>
@@ -84,7 +84,7 @@ function SubAccounts() {
                 <button
                   type="button"
                   onClick={() => w.setActingAs(active ? null : a.address)}
-                  className={cn('flex w-full items-center gap-2 rounded-md px-1 py-1 text-left transition-colors hover:bg-accent', active && 'bg-accent')}
+                  className={cn('flex w-full items-center gap-2 rounded-md px-1 py-1 text-left transition-colors hover:bg-foreground/[0.04]', active && 'bg-foreground/[0.06]')}
                 >
                   <AccountLabel account={a} className="flex-1" />
                   <span className="num text-muted-foreground">{usdText(usd(a))}</span>
@@ -120,7 +120,7 @@ export function FeesAndReferrals() {
   if (!fees) return null
   const volume = Number(fees.volume ?? 0)
   const next = fees.tiers.find((t) => Number(t.volume) > volume)
-  const discount = `${Number(fees.referral.referee_discount) * 100} %`
+  const discount = `${Number(fees.referral.referee_discount) * 100}%`
   const valid = (c: string) => /^[a-z0-9_]{3,16}$/.test(c)
   return (
     <Card icon={Percent} title="Fees and referrals" sub={`Rates follow your perps volume over the last ${fees.volume_days} days; spot books charge the same.`}>
@@ -133,7 +133,7 @@ export function FeesAndReferrals() {
       <div className="mt-3 space-y-2 text-xs">
         {fees.referral_code ? (
           <p>
-            Your referral code: <span className="font-mono font-medium">{fees.referral_code}</span>. You earn {Number(fees.referral.referrer_share) * 100} % of the fees the accounts using it pay.
+            Your referral code: <span className="font-mono font-medium">{fees.referral_code}</span>. You earn {Number(fees.referral.referrer_share) * 100}% of the fees the accounts using it pay.
           </p>
         ) : (
           <div className="flex gap-2">
@@ -245,7 +245,7 @@ export function DeadMansSwitch() {
 
 function Stat({ k, v }: { k: string; v: string }) {
   return (
-    <div className="rounded-md bg-muted/40 p-2">
+    <div className="rounded-lg bg-foreground/[0.04] p-2.5">
       <div className="text-[10px] text-muted-foreground">{k}</div>
       <div className="num font-medium">{v}</div>
     </div>

@@ -210,6 +210,7 @@ function orientTrigger(t: NodeTrigger, idx: Awaited<ReturnType<typeof tokenIndex
       triggerPrice: t.trigger_price,
       size: t.size,
       limitPrice: t.limit_price,
+      tpPrice: null,
       reduceOnly: !!t.reduce_only,
       base: null,
       quote: null,
@@ -232,6 +233,7 @@ function orientTrigger(t: NodeTrigger, idx: Awaited<ReturnType<typeof tokenIndex
     // An inverted pair's amount is in token0, the quote here: shown in the base at the trigger.
     size: inverted ? str(mul(dec(t.size), dec(t.trigger_price))) : t.size,
     limitPrice: price(t.limit_price),
+    tpPrice: price(t.tp_price ?? null),
     reduceOnly: false,
     base: apiAsset(base),
     quote: apiAsset(quote),
@@ -309,7 +311,17 @@ export async function pool(net: Net, poolId: string, twap?: number) {
   const p = await net.node.pool(poolId, twap)
   if (!p) throw new ApiError('not_found', `No pool ${poolId}`)
   const idx = await tokenIndex(net)
-  return { ...p, token0Asset: apiAsset(refForAddress(p.token0, idx)), token1Asset: apiAsset(refForAddress(p.token1, idx)), source: 'node', asOf: nowSec() }
+  const [t0, t1] = [refForAddress(p.token0, idx), refForAddress(p.token1, idx)]
+  const [base, quote] = preferredOrder(t0, t1)
+  return {
+    ...p,
+    token0Asset: apiAsset(t0),
+    token1Asset: apiAsset(t1),
+    /** The pair the way its market is quoted, and whether that turns the node's price around. */
+    market: { base: apiAsset(base), quote: apiAsset(quote), path: marketPath('spot', base.segment, quote.segment), inverted: isInverted(base.address!, p.token0) },
+    source: 'node',
+    asOf: nowSec(),
+  }
 }
 
 // ─── Quotes ────────────────────────────────────────────────────────────────────

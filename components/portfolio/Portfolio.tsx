@@ -3,14 +3,15 @@
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { Activity, Check, Copy, Eye, LineChart, PieChart, Target, Wallet } from 'lucide-react'
+import { Check, Copy, Eye } from 'lucide-react'
+import { Welcome } from '@/components/chrome/Welcome'
+import { PageHeader, Segment, Stats, WRAP } from '@/components/motion'
 import { AccountPanel, BalancesTable, SpotOrdersTable } from '@/components/trade/AccountPanel'
 import { ExplorerLink } from '@/components/trade/ExplorerLink'
 import { PerpOrdersTable, PositionsTable } from '@/components/trade/PerpTables'
 import { collateralLabel } from '@/components/trade/PerpOrderForm'
-import { useAccount } from '@/components/trade/SpotTradeView'
+import { useAccount } from '@/lib/hooks/useAccount'
 import { TokenBadge } from '@/components/trade/TokenBadge'
-import { ConnectButton } from '@/components/wallet/ConnectButton'
 import { PnlChart, RANGES, RangeId, rangePoints } from '@/components/portfolio/PnlChart'
 import { ExportMenu } from '@/components/portfolio/ExportMenu'
 import { AccountTools } from '@/components/portfolio/AccountTools'
@@ -84,63 +85,63 @@ export function Portfolio() {
   const pts = pnl.data ? rangePoints(pnl.data, range) : null
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-8">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="flex items-center gap-3 text-3xl font-semibold tracking-tight">
-            Portfolio
-            {watched && (
-              <span className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                <Eye className="h-3 w-3" /> Watching, read only
-              </span>
-            )}
-            {!watched && accounts.active && accounts.active.kind !== 'main' && (
-              <Link href="/accounts" className="inline-flex items-center gap-1.5 rounded-full border py-0.5 pl-0.5 pr-2.5 text-xs font-medium transition-colors hover:bg-accent" title="The account the trading screens use: change it in the top bar">
-                <AccountAvatar account={accounts.active} size="sm" className="rounded-full" />
-                {accountName(accounts.active)}
-              </Link>
-            )}
-          </h1>
-          <div className="mt-1.5 flex min-w-0 items-center gap-2">
-            <span className="truncate font-mono text-xs text-muted-foreground">{address}</span>
+    <main>
+      <PageHeader
+        eyebrow={
+          watched ? (
+            <span className="inline-flex items-center gap-1.5">
+              <Eye className="h-3 w-3" /> Watching, read only
+            </span>
+          ) : !accounts.active || accounts.active.kind === 'main' ? (
+            'Your account'
+          ) : (
+            <Link href="/accounts" className="inline-flex items-center gap-2 transition-colors hover:text-foreground" title="The account the trading screens use: change it in the top bar">
+              <AccountAvatar account={accounts.active} size="sm" className="rounded-full" />
+              {accountName(accounts.active)}
+            </Link>
+          )
+        }
+        title={[{ text: 'Portfolio' }]}
+        text={
+          <span className="flex min-w-0 items-center gap-2.5">
+            <span className="font-mono text-xs" title={address}>
+              {address.slice(0, 12)}…{address.slice(-8)}
+            </span>
             <CopyIcon value={address} />
-            <ExplorerLink id={address} label="View in explorer" className="whitespace-nowrap rounded-md border px-2 py-0.5 text-xs" />
+            <ExplorerLink id={address} label="View in explorer" className="whitespace-nowrap text-xs" />
+          </span>
+        }
+        actions={
+          <div className="flex flex-col items-end gap-1">
+            <ExportMenu address={address} pnl={pnl.data} />
+            {account.error && !a && <p className="text-sm text-ask">{account.error.message}</p>}
           </div>
-        </div>
-        <div className="flex flex-col items-end gap-1">
-          <ExportMenu address={address} pnl={pnl.data} />
-          {account.error && !a && <p className="text-sm text-ask">{account.error.message}</p>}
-        </div>
-      </header>
-
-      <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Tile
-          icon={Wallet}
-          k="Account value"
-          v={a && prices.data ? compact(holdings.total, '$') : '—'}
-          sub={a ? `${held.length} asset${held.length === 1 ? '' : 's'}${a.perp && Number(a.perp.equity) > 0 ? ` · perps ${fixed(a.perp.equity, 2)} ${collateralLabel(a)}` : ''}` : 'Loading…'}
+        }
+      >
+        <Stats
+          items={[
+            {
+              label: 'Account value',
+              value: a && prices.data ? compact(holdings.total, '$') : '—',
+              sub: a ? `${held.length} asset${held.length === 1 ? '' : 's'}${a.perp && Number(a.perp.equity) > 0 ? `, perps ${fixed(a.perp.equity, 2)} ${collateralLabel(a)}` : ''}` : 'Loading…',
+            },
+            {
+              label: 'Total PnL',
+              value: t ? signedUsd(t.pnlUsd) : '—',
+              tone: t ? tone(t.pnlUsd) : undefined,
+              sub: t ? `${signedUsd(t.realizedUsd)} realized, ${signedUsd(t.unrealizedUsd)} open` : pnl.error ? 'unavailable' : 'Loading…',
+            },
+            { label: 'Win rate', value: t && decided ? `${((t.wins / decided) * 100).toFixed(0)}%` : '—', sub: t ? `${t.wins} winning, ${t.losses} losing closes` : 'Loading…' },
+            { label: 'Volume traded', value: t ? compact(t.volumeUsd, '$') : '—', sub: t ? `${t.trades} fill${t.trades === 1 ? '' : 's'} on ${pnl.data!.markets.length} market${pnl.data!.markets.length === 1 ? '' : 's'}` : 'Loading…' },
+          ]}
         />
-        <Tile
-          icon={LineChart}
-          k="Total PnL"
-          v={t ? signedUsd(t.pnlUsd) : '—'}
-          tone={t ? tone(t.pnlUsd) : undefined}
-          sub={t ? `${signedUsd(t.realizedUsd)} realized · ${signedUsd(t.unrealizedUsd)} open` : pnl.error ? 'unavailable' : 'Loading…'}
-        />
-        <Tile
-          icon={Target}
-          k="Win rate"
-          v={t && decided ? `${((t.wins / decided) * 100).toFixed(0)}%` : '—'}
-          sub={t ? `${t.wins} winning · ${t.losses} losing closes` : 'Loading…'}
-        />
-        <Tile icon={Activity} k="Volume traded" v={t ? compact(t.volumeUsd, '$') : '—'} sub={t ? `${t.trades} fill${t.trades === 1 ? '' : 's'} on ${pnl.data!.markets.length} market${pnl.data!.markets.length === 1 ? '' : 's'}` : 'Loading…'} />
-      </div>
-
-      <div className="mt-4 grid gap-4 lg:grid-cols-3">
+      </PageHeader>
+      <div className={WRAP}>
+      <div className="mt-10 grid gap-4 lg:grid-cols-3">
         <section className="flex flex-col rounded-xl border bg-card lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
             <div>
-              <h2 className="text-sm font-semibold">Profit and loss</h2>
+              <h2 className="text-[15px] font-medium tracking-tight">Profit and loss</h2>
               <p className="text-xs text-muted-foreground">
                 {pts ? (
                   <>
@@ -152,17 +153,7 @@ export function Portfolio() {
                 )}
               </p>
             </div>
-            <div className="flex rounded-lg border p-0.5 text-xs">
-              {RANGES.map((r) => (
-                <button
-                  key={r.id}
-                  onClick={() => setRange(r.id)}
-                  className={cn('rounded-md px-2.5 py-1 font-medium transition-colors', range === r.id ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground')}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
+            <Segment size="xs" label="Range" value={range} onChange={(v) => setRange(v as RangeId)} options={RANGES.map((r) => ({ value: r.id, label: r.label }))} />
           </div>
           <div className="relative h-[300px]">
             {pnl.data && (pnl.data.series.length || pnl.data.markets.length) ? (
@@ -172,7 +163,7 @@ export function Portfolio() {
                 {pnl.error ? `PnL unavailable: ${pnl.error.message}` : !pnl.data ? 'Loading your trades…' : (
                   <>
                     No trades yet.{' '}
-                    <Link href="/trade" className="text-primary hover:underline">
+                    <Link href="/trade" className="text-foreground underline decoration-foreground/25 underline-offset-4 transition-colors hover:decoration-foreground">
                       Find a market
                     </Link>
                   </>
@@ -191,7 +182,7 @@ export function Portfolio() {
 
         <section className="flex flex-col rounded-xl border bg-card">
           <div className="flex items-center justify-between border-b px-4 py-3">
-            <h2 className="text-sm font-semibold">Allocation</h2>
+            <h2 className="text-[15px] font-medium tracking-tight">Allocation</h2>
             <span className="text-xs text-muted-foreground">USD, reference</span>
           </div>
           {!a ? (
@@ -213,7 +204,7 @@ export function Portfolio() {
               </div>
               <ul className="mt-3 max-h-[236px] space-y-0.5 overflow-y-auto pr-1">
                 {holdings.rows.map((r) => (
-                  <li key={r.b.asset.segment} className="flex items-center gap-2.5 rounded-md px-1.5 py-1.5 hover:bg-accent/50">
+                  <li key={r.b.asset.segment} className="flex items-center gap-2.5 rounded-md px-1.5 py-1.5 hover:bg-foreground/[0.04]">
                     <TokenBadge asset={r.b.asset} size="sm" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 text-sm font-medium">
@@ -232,7 +223,7 @@ export function Portfolio() {
                 ))}
                 {holdings.perpUsd !== null && a.perp && Number(a.perp.equity) > 0 && (
                   <li className="flex items-center gap-2.5 rounded-md px-1.5 py-1.5">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary/15 text-[10px] font-semibold text-primary">P</span>
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full border font-mono text-[10px] text-muted-foreground">P</span>
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-medium">Perps equity</div>
                       <div className="num text-xs text-muted-foreground">
@@ -263,7 +254,7 @@ export function Portfolio() {
                 ]
               : [
                   { id: 'balances', label: 'Balances', render: () => <BalancesTable account={a} /> },
-                  { id: 'orders', label: `Spot orders${a?.spotOrders.length ? ` (${a.spotOrders.length})` : ''}`, render: () => <SpotOrdersTable account={a} /> },
+                  { id: 'orders', label: 'Spot orders', count: a?.spotOrders.length || undefined, render: () => <SpotOrdersTable account={a} /> },
                   { id: 'lp', label: 'Liquidity', render: () => <LpTable account={a} /> },
                   { id: 'positions', label: 'Perp positions', render: () => <PositionsTable account={a} /> },
                   { id: 'porders', label: 'Perp orders', render: () => <PerpOrdersTable account={a} /> },
@@ -277,6 +268,7 @@ export function Portfolio() {
           }
         />
       </section>
+      </div>
     </main>
   )
 }
@@ -285,7 +277,7 @@ function MarketsPnl({ markets }: { markets: PnlMarket[] }) {
   return (
     <section className="mt-4 overflow-hidden rounded-xl border bg-card">
       <div className="flex items-center justify-between border-b px-4 py-3">
-        <h2 className="text-sm font-semibold">PnL by market</h2>
+        <h2 className="text-[15px] font-medium tracking-tight">PnL by market</h2>
         <span className="text-xs text-muted-foreground">realized + open, in each market&apos;s quote</span>
       </div>
       <div className="overflow-x-auto">
@@ -306,9 +298,9 @@ function MarketsPnl({ markets }: { markets: PnlMarket[] }) {
             {markets.map((m) => {
               const total = m.realizedUsd === null ? null : Number(m.realizedUsd) + Number(m.unrealizedUsd ?? 0)
               return (
-                <tr key={`${m.kind}:${m.market}`} className="border-t text-right hover:bg-accent/40">
+                <tr key={`${m.kind}:${m.market}`} className="border-t text-right hover:bg-foreground/[0.04]">
                   <td className="px-4 py-2 text-left">
-                    <Link href={m.path} className="font-medium hover:text-primary">
+                    <Link href={m.path} className="font-medium hover:underline">
                       {m.market}
                     </Link>
                     <span className="ml-2 rounded border px-1 py-px text-[10px] uppercase text-muted-foreground">{m.kind}</span>
@@ -347,19 +339,6 @@ function MarketsPnl({ markets }: { markets: PnlMarket[] }) {
 
 const signed = (v: string) => (Number(v) > 0 ? '+' : '') + compact(v)
 
-export function Tile({ icon: Icon, k, v, sub, tone: t }: { icon: React.ComponentType<{ className?: string }>; k: string; v: string; sub?: string; tone?: string }) {
-  return (
-    <div className="rounded-xl border bg-card px-4 py-3.5">
-      <div className="flex items-center justify-between text-xs text-muted-foreground">
-        {k}
-        <Icon className="h-3.5 w-3.5" />
-      </div>
-      <div className={cn('num mt-1 truncate text-2xl font-semibold tracking-tight', t)}>{v}</div>
-      {sub && <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{sub}</div>}
-    </div>
-  )
-}
-
 function Placeholder({ children }: { children: React.ReactNode }) {
   return <div className="flex h-full min-h-[200px] items-center justify-center p-6 text-center text-xs text-muted-foreground">{children}</div>
 }
@@ -383,33 +362,17 @@ export function CopyIcon({ value }: { value: string }) {
 
 function Disconnected() {
   return (
-    <main className="hero-glow">
-      <div className="mx-auto max-w-3xl px-4 py-20 text-center">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border bg-card shadow-sm">
-          <PieChart className="h-6 w-6 text-primary" />
-        </div>
-        <h1 className="mt-5 text-3xl font-semibold tracking-tight">Your portfolio</h1>
-        <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">
-          Connect the QRDX Wallet to see everything your account holds on this network, and how your trades have done, read straight from the chain.
-        </p>
-        <div className="mt-6 flex justify-center">
-          <ConnectButton className="h-10 px-6" />
-        </div>
-        <div className="mt-12 grid gap-3 text-left sm:grid-cols-4">
-          {[
-            ['PnL', 'Realized and open profit over time, per market.'],
-            ['Allocation', 'Every token the account holds, valued in USD.'],
-            ['Orders', 'Open limit orders on any spot book, cancellable here.'],
-            ['Perps', 'Positions, margin and unrealized PnL.'],
-          ].map(([t, d]) => (
-            <div key={t} className="rounded-xl border bg-card p-4">
-              <div className="text-sm font-semibold">{t}</div>
-              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{d}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-    </main>
+    <Welcome
+      eyebrow="Your account"
+      title={[{ text: 'Everything you hold, and how it’s' }, { text: 'done', serif: true }]}
+      text="Connect the QRDX Wallet to see everything your account holds on this network, and how your trades have done, read straight from the chain."
+      points={[
+        ['Profit and loss', 'Realized and open profit over time, per market.'],
+        ['Allocation', 'Every token the account holds, valued in USD.'],
+        ['Orders', 'Open limit orders on any spot book, cancellable here.'],
+        ['Perpetuals', 'Positions, margin and unrealized profit.'],
+      ]}
+    />
   )
 }
 
@@ -417,7 +380,7 @@ function LpTable({ account }: { account: AccountResponse | null }) {
   if (!account) return <p className="p-6 text-center text-xs text-muted-foreground">Loading…</p>
   if (!account.lpPositions.length) return <p className="p-6 text-center text-xs text-muted-foreground">No liquidity positions.</p>
   return (
-    <table className="w-full text-xs tabular">
+    <table className="num w-full text-xs">
       <thead className="text-muted-foreground">
         <tr className="text-right">
           <th className="px-3 py-1 text-left font-normal">Pool</th>
