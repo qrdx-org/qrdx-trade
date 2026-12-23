@@ -275,12 +275,37 @@ const RPC_TIMEOUT_MS = 6_000
 const NOT_FOUND = -32001
 
 class NotFound extends Error {}
+/** RPCErrorCode.LIMIT_EXCEEDED: the node's per-caller budget (qrdx-node rpc/server.py RPCRateLimiter). */
+const LIMIT_EXCEEDED = -32005
+/** A refused call, not run: worth asking again once the budget refills. */
+class RateLimited extends ApiError {}
+
+/**
+ * The node allows each caller 50 calls a second (QRDX_RPC_CLIENT_RPS), refilled continuously.
+ * Every visitor's reads leave this Worker from Cloudflare's addresses, which the node counts as
+ * one caller, so busy moments meet the limit; a call refused by it ran nothing and succeeds a
+ * moment later. Three tries over about half a second, then the error.
+ */
+async function withRetry<T>(call: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await call()
+    } catch (err) {
+      if (!(err instanceof RateLimited) || attempt >= 2) throw err
+      await new Promise((r) => setTimeout(r, 120 * 2 ** attempt + Math.random() * 80))
+    }
+  }
+}
 /** The node has no such method (JSON-RPC -32601): it predates it. */
 class MethodMissing extends ApiError {}
 
 let rpcId = 0
 
-async function rpc<T>(cfg: ServerConfig, method: string, params: unknown[] = []): Promise<T> {
+function rpc<T>(cfg: ServerConfig, method: string, params: unknown[] = []): Promise<T> {
+  return withRetry(() => rpcOnce<T>(cfg, method, params))
+}
+
+async function rpcOnce<T>(cfg: ServerConfig, method: string, params: unknown[]): Promise<T> {
   const { rpcUrl } = cfg
   let res: Response
   try {
@@ -294,6 +319,7 @@ async function rpc<T>(cfg: ServerConfig, method: string, params: unknown[] = [])
   } catch (err) {
     throw new ApiError('node_unavailable', `QRDX node unreachable (${method}): ${(err as Error).message}`)
   }
+  if (res.status === 429) throw new RateLimited('node_unavailable', `QRDX node rate-limited ${method}`)
   if (!res.ok) throw new ApiError('node_unavailable', `QRDX node returned HTTP ${res.status} for ${method}`)
   const body = (await res.json().catch(() => null)) as
     | { result?: T; error?: { code: number; message: string } }
@@ -303,6 +329,7 @@ async function rpc<T>(cfg: ServerConfig, method: string, params: unknown[] = [])
     if (body.error.code === NOT_FOUND) throw new NotFound(body.error.message)
     if (body.error.code === -32601) throw new MethodMissing('node_unavailable', `${method}: ${body.error.message}`)
     if (body.error.code === -32602) throw new ApiError('bad_request', body.error.message)
+    if (body.error.code === LIMIT_EXCEEDED) throw new RateLimited('node_unavailable', `${method}: ${body.error.message}`)
     throw new ApiError('node_unavailable', `${method}: ${body.error.message}`)
   }
   return body.result as T
@@ -312,7 +339,11 @@ async function rpc<T>(cfg: ServerConfig, method: string, params: unknown[] = [])
  * Several reads in one JSON-RPC batch (the node answers them concurrently). Each answer is its
  * result, or null when the node reported an error for it: one missing NFT is not a failure.
  */
-async function rpcBatch<T>(cfg: ServerConfig, calls: { method: string; params: unknown[] }[]): Promise<(T | null)[]> {
+function rpcBatch<T>(cfg: ServerConfig, calls: { method: string; params: unknown[] }[]): Promise<(T | null)[]> {
+  return withRetry(() => rpcBatchOnce<T>(cfg, calls))
+}
+
+async function rpcBatchOnce<T>(cfg: ServerConfig, calls: { method: string; params: unknown[] }[]): Promise<(T | null)[]> {
   if (!calls.length) return []
   const first = ++rpcId
   let res: Response
@@ -327,10 +358,14 @@ async function rpcBatch<T>(cfg: ServerConfig, calls: { method: string; params: u
   } catch (err) {
     throw new ApiError('node_unavailable', `QRDX node unreachable (batch of ${calls.length}): ${(err as Error).message}`)
   }
+  if (res.status === 429) throw new RateLimited('node_unavailable', `QRDX node rate-limited a batch of ${calls.length}`)
   if (!res.ok) throw new ApiError('node_unavailable', `QRDX node returned HTTP ${res.status} for a batch`)
   rpcId += calls.length
-  const body = (await res.json().catch(() => null)) as { id: number; result?: T; error?: unknown }[] | null
+  const body = (await res.json().catch(() => null)) as { id: number; result?: T; error?: { code?: number } }[] | { error?: { code?: number } } | null
+  // A batch over the budget is refused whole, as one error.
+  if (body && !Array.isArray(body) && body.error?.code === LIMIT_EXCEEDED) throw new RateLimited('node_unavailable', `QRDX node rate-limited a batch of ${calls.length}`)
   if (!Array.isArray(body)) throw new ApiError('node_unavailable', 'QRDX node sent an invalid batch response')
+  if (body.length && body.every((r) => r.error?.code === LIMIT_EXCEEDED)) throw new RateLimited('node_unavailable', `QRDX node rate-limited a batch of ${calls.length}`)
   const byId = new Map(body.map((r) => [r.id, r]))
   return calls.map((_, i) => {
     const r = byId.get(first + i)

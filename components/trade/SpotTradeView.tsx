@@ -50,10 +50,13 @@ export function SpotTradeView({ base, quote }: { base: string; quote: string }) 
   const api = `${apiBase}/markets/${base}/${quote}`
   // A block every 250 ms: the node's stream says when this market changed; polling is the fallback.
   const live = useStreamLive(network.nodeUrl)
-  const market = useApi<SpotMarket>(api, live ? 15_000 : 3_000)
+  // One failed node read upstream says "node unavailable": hold the live market through it.
+  const market = useApi<SpotMarket>(api, live ? 15_000 : 3_000, { keep: (a, b) => a.status === 'live' && b.status === 'node_unavailable' })
   const isLive = market.data?.status === 'live'
-  const book = useApi<OrderBook>(isLive ? `${api}/orderbook?depth=40` : null, live ? 15_000 : 1_500)
-  const trades = useApi<TradesResponse>(isLive ? `${api}/trades?limit=60` : null, live ? 20_000 : 3_000)
+  // The book and tape load alongside the market (most pairs are live), not after it.
+  const listed = !market.data || isLive
+  const book = useApi<OrderBook>(listed ? `${api}/orderbook?depth=40` : null, live ? 15_000 : 1_500)
+  const trades = useApi<TradesResponse>(listed ? `${api}/trades?limit=60` : null, live ? 20_000 : 3_000)
   const pair = isLive ? market.data?.pair : null
   // The book is resting orders plus the pools' depth: spot_book and each pool change only when
   // something did. (orderbook:<market> is republished every block whether or not it moved.)

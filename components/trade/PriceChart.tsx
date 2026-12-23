@@ -106,7 +106,11 @@ export function PriceChart({
   const [live, setLive] = useState(false)
   // Extended by each trade: a read a minute keeps it honest. Otherwise the stream asks for reads.
   // Tick bars are not read again while the stream fills them: a new read regroups the trades.
-  const { data, error, refresh } = useApi<CandleSeries>(path, live && streaming ? (ticks ? 0 : 60_000) : streaming ? 30_000 : 5_000)
+  // A failed node read upstream falls back to another series (or none): hold the node's own
+  // candles through it rather than blank the chart.
+  const { data, error, refresh } = useApi<CandleSeries>(path, live && streaming ? (ticks ? 0 : 60_000) : streaming ? 30_000 : 5_000, {
+    keep: (a, b) => a.candles.length > 0 && ((a.source === 'node' && b.source !== 'node') || !b.candles.length),
+  })
   const seconds = isTickInterval(interval) ? 0 : SECONDS[interval]
   /** What the chart shows: the last read, extended by the trades streamed since. */
   const [rows, setRows] = useState<Candle[]>([])

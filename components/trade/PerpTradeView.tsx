@@ -43,8 +43,9 @@ export function PerpTradeView({ base, quote }: { base: string; quote: string }) 
   // A block every 250 ms: the node's stream says when this market changed; polling is the fallback.
   const live = useStreamLive(network.nodeUrl)
   const market = useApi<PerpMarket>(api, live ? 15_000 : 2_000)
-  const book = useApi<OrderBook>(market.data ? `${api}/orderbook?depth=40` : null, live ? 15_000 : 1_500)
-  const trades = useApi<TradesResponse>(market.data ? `${api}/trades?limit=60` : null, live ? 20_000 : 3_000)
+  // Loaded alongside the market, not after it.
+  const book = useApi<OrderBook>(`${api}/orderbook?depth=40`, live ? 15_000 : 1_500)
+  const trades = useApi<TradesResponse>(`${api}/trades?limit=60`, live ? 20_000 : 3_000)
   const id = market.data?.id
   useNodeStream(network.nodeUrl, [id && `perp_book:${id}`], book.refresh, 400)
   useNodeStream(network.nodeUrl, [id && `perp_events:${id}`, id && `trades:${id}`], trades.refresh, 1_000)
