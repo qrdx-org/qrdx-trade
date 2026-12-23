@@ -7,8 +7,14 @@
 
 import { ApiError, nowSec } from './http'
 import { checkTraderAddress } from './accounts'
+import { marketPath, preferredOrder } from '../assets'
+import { str } from '../decimal'
+import { isInverted } from '../pairs'
 import type { Net } from './net'
 import type { NodeUserVault } from './node'
+import { apiAsset } from './markets'
+import { orientFill } from './pnl'
+import { refForAddress, tokenIndex } from './resolve'
 
 const missing = (what: string) => new ApiError('not_implemented', `This network's node has no ${what} (qrdx-node's 2026-10 release adds it)`)
 
@@ -34,18 +40,38 @@ export async function accountControl(net: Net, address: string) {
   }
 }
 
+/** Reads a node market ("token0:token1") as the pair the site shows; null for a perps market, which is its own name. */
+async function pairReader(net: Net) {
+  const idx = await tokenIndex(net)
+  return (market: string) => {
+    const [t0, t1] = market.split(':')
+    if (!t0 || !t1) return null
+    const [base, quote] = preferredOrder(refForAddress(t0, idx), refForAddress(t1, idx))
+    return { base: apiAsset(base), quote: apiAsset(quote), path: marketPath('spot', base.segment, quote.segment), inverted: isInverted(base.address!, t0) }
+  }
+}
+
 export async function accountHistory(net: Net, address: string, kind: string, opts: { market?: string; limit: number; cursor: string | null }) {
   checkTraderAddress(address)
   const { node } = net
   if (kind === 'trades') {
     const page = await node.historyTrades({ address, market: opts.market, limit: opts.limit, cursor: opts.cursor })
     if (!page) throw missing('trading history')
-    return { kind, items: page.items, nextCursor: page.next_cursor, source: 'node' as const, asOf: nowSec() }
+    const pairOf = await pairReader(net)
+    const items = page.items.map((t) => {
+      const pair = pairOf(t.market)
+      if (!pair) return { ...t, shown: null }
+      const side = t.account_side === 'buy' || t.account_side === 'sell' ? t.account_side : t.side
+      const f = orientFill({ time: t.block_time, side, price: t.price, amount: t.amount }, pair.inverted)
+      return { ...t, shown: { ...pair, side: f.side, price: str(f.price), amount: str(f.amount) } }
+    })
+    return { kind, items, nextCursor: page.next_cursor, source: 'node' as const, asOf: nowSec() }
   }
   if (kind === 'orders') {
     const page = await node.historyOrders({ address, market: opts.market, limit: opts.limit, cursor: opts.cursor })
     if (!page) throw missing('order history')
-    return { kind, items: page.items, nextCursor: page.next_cursor, source: 'node' as const, asOf: nowSec() }
+    const pairOf = await pairReader(net)
+    return { kind, items: page.items.map((o) => ({ ...o, shown: pairOf(o.market) })), nextCursor: page.next_cursor, source: 'node' as const, asOf: nowSec() }
   }
   throw new ApiError('bad_request', 'kind is trades or orders')
 }

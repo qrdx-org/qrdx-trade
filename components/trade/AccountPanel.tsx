@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { CloseEditor } from '@/components/chart/LevelEditor'
 import type { ChartPosition } from '@/components/chart/types'
-import { LineTabs, Menu, TxMark } from '@/components/motion'
+import { Menu, TxMark } from '@/components/motion'
 import type { DockTab } from '@/components/terminal/Terminal'
 import { ExplorerLink } from '@/components/trade/ExplorerLink'
 import { AmendOrder, TableBar, useSequence } from '@/components/trade/OrderManage'
@@ -42,23 +42,6 @@ function NoWallet() {
     <Blank title="Your side of the market" action={<ConnectButton className="h-9 rounded-full px-5" />}>
       Connect the QRDX Wallet to see what you hold, your orders and what you have sent, here and on the chart.
     </Blank>
-  )
-}
-
-/** Those tabs in a panel of their own (the portfolio page). */
-export function AccountPanel({ tabs, extra }: { tabs: AccountTab[]; extra?: AccountTab[] }) {
-  const all = useAccountTabs(tabs, extra)
-  const [tab, setTab] = useState(all[0].id)
-  const current = all.find((t) => t.id === tab) ?? all[0]
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="h-11 shrink-0 border-b">
-        <LineTabs label="Account" tabs={all.map(({ id, label, count }) => ({ id, label, count }))} value={current.id} onChange={setTab} />
-      </div>
-      <div key={current.id} className="swap-in min-h-0 flex-1 overflow-auto">
-        {current.render()}
-      </div>
-    </div>
   )
 }
 
@@ -249,7 +232,7 @@ export function SpotOrdersTable({ account, onlyMarket }: { account: AccountRespo
   )
 }
 
-function Transactions({ txs }: { txs: ReturnType<typeof usePendingTxs>['txs'] }) {
+export function Transactions({ txs }: { txs: ReturnType<typeof usePendingTxs>['txs'] }) {
   if (!txs.length) return <Blank title="Nothing sent yet">What you sign from this browser is listed here, with the block that carried it out.</Blank>
   return (
     <ul className="text-xs">

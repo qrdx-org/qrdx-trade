@@ -70,7 +70,7 @@ Trading is always in pairs:
 | `/pools`, `/pools/{poolId}` | Pools list, pool detail with add / remove liquidity. |
 | `/pools/new` | Create a pool for any two tokens (`?token=0x…` preselects one). |
 | `/launch` | Launch a community coin; feed of the newest ones (§10). |
-| `/portfolio` | Balances, open orders, LP positions, perp account. |
+| `/portfolio` | What the account is worth, holds, has open and has done. `?view=holdings\|open\|performance\|activity\|account`, `&day=YYYY-MM-DD` (activity), `?address=0x…` for any account, read only. |
 | any page `?network=testnet` | Opens on testnet when no wallet decides otherwise (§9). |
 
 A pair segment is either:
@@ -254,6 +254,24 @@ Rules for what the site signs (`lib/orders.ts`, the order forms):
   quote. The form will not submit until the quote matches the current input.
 - **Deadlines** are block time + 30 minutes, generous because blocks are
   minutes apart.
+
+### Portfolio
+
+One page of six views (`components/portfolio`); the view is in the address, so Back works and a view
+can be linked to. `usePortfolio` reads the data for all of them, and `lib/portfolio.ts` (pure,
+unit-tested) does the sums.
+
+- **The total** is tokens, liquidity positions with their uncollected fees, perps equity and staked
+  QRDX, at today's prices. A holding with no price is left out and the page says how many are. Vault
+  deposits and NFTs are not counted. The account switcher counts balances and perps only.
+- **The PnL line** steps at each trade and is dashed from the last trade to now. A range is counted
+  from its own start, and nothing is drawn between trades that the node did not report.
+- **The calendar** counts closed trades on the day they closed, in the viewer's time zone. A day opens
+  Activity filtered to it.
+- **Rails** (positions, liquidity ranges) put real prices in proportion on one line; labels that would
+  meet are moved apart, the marks are not.
+- **Hide amounts** blurs everything with the `money` class and is kept in this browser. Never put
+  `money` on an element with `rise-in`: that animation ends on its own `filter`.
 
 ### Content pages
 
@@ -440,7 +458,9 @@ components/
   motion/  reactbits/                   type, controls and page parts in qrdx.org's style
   notify/                               toasts, and one for each transaction's progress
   swap/SwapCard.tsx  pools/PoolsList.tsx  pools/PoolDetail.tsx  pools/CreatePool.tsx
-  launch/LaunchForm.tsx  launch/LaunchFeed.tsx  portfolio/Portfolio.tsx
+  launch/LaunchForm.tsx  launch/LaunchFeed.tsx
+  portfolio/                            Portfolio (header, views), Overview, Holdings, Open, Performance,
+                                        Activity, AccountTools; PnlCurve, DotMap, bits (rails, marks)
   routing/NetworkRedirect.tsx           redirects that depend on the network shown
   wallet/ConnectButton.tsx
 lib/
@@ -451,6 +471,7 @@ lib/
   pairs.ts                              canonical pair ↔ URL orientation, book inversion
   orders.ts                             order parameters in node terms
   chart/                                indicators, line arithmetic, drawings, the chart's colours
+  portfolio.ts                          the portfolio's sums: shares, days, ranges, ticks
   script/                               QRDX Script: parser, runner, examples, worker
   oco.ts                                targets of OCO orders placed from this browser
   format.ts  types.ts

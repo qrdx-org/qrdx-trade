@@ -689,6 +689,10 @@ The account's trades (with its role, side, fee and realized PnL) or order events
 cancelled, triggered, filled…) from the node's trading history, newest first: `{ kind, items,
 nextCursor }`; pass `nextCursor` back as `cursor`.
 
+Rows are the node's own, in its pair order. Each also has `shown`, the market as the site shows it:
+`{ base, quote, path, inverted }`, and on a trade `side`, `price` and `amount` turned to match. It is
+`null` for a market that is not a known spot pair (a perp).
+
 ### `GET /api/v1/leaderboard?window=day|week|month|all&metric=pnl|volume&limit=50`
 
 Perps accounts ranked by realized PnL net of fees, or by volume: `{ rows: [{ account, pnl, volume,

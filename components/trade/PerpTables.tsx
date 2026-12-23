@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils'
 const ANY_GRID = 4
 const SHARES = ['25', '50', '75', '100'] as const
 
-const pathFor = (marketId: string) => {
+export const perpPath = (marketId: string) => {
   const [base, quote] = marketId.split('-')
   return `/perps/${base.toLowerCase()}/${(quote ?? 'usd').toLowerCase()}`
 }
@@ -55,7 +55,7 @@ export function PositionsTable({ account }: { account: AccountResponse | null })
               <span className="flex items-center gap-2.5">
                 <span className={cn('h-6 w-[3px] rounded-full', long ? 'bg-bid' : 'bg-ask')} />
                 <span className="leading-tight">
-                  <Link href={pathFor(id)} className="font-medium hover:underline">
+                  <Link href={perpPath(id)} className="font-medium hover:underline">
                     {id}
                   </Link>
                   <span className="block text-[11px] text-muted-foreground">
@@ -89,7 +89,7 @@ export function PositionsTable({ account }: { account: AccountResponse | null })
 }
 
 /** Close a position, or a share of it, saying what that would realize at the mark before it is signed. */
-function ClosePosition({ marketId, size, mark, entry }: { marketId: string; size: string; mark: string; entry: string }) {
+export function ClosePosition({ marketId, size, mark, entry }: { marketId: string; size: string; mark: string; entry: string }) {
   const w = useWallet()
   const [share, setShare] = useState<(typeof SHARES)[number]>('100')
   const [busy, setBusy] = useState(false)
@@ -202,7 +202,7 @@ export function PerpOrdersTable({ account }: { account: AccountResponse | null }
         {orders.map((o) => (
           <tr key={o.order_id}>
             <Cell left className="font-medium">
-              <Link href={pathFor(o.market_id)} className="hover:underline">
+              <Link href={perpPath(o.market_id)} className="hover:underline">
                 {o.market_id}
               </Link>
             </Cell>
@@ -249,7 +249,7 @@ export function Filled({ done, of }: { done: string; of: string }) {
  * whole position whatever its size when it fires, and goes once there is none. Shows the ones
  * waiting; sets either or both with one approval.
  */
-function PositionTpSl({ account, marketId, size, mark, entry }: { account: AccountResponse; marketId: string; size: string; mark: string; entry: string }) {
+export function PositionTpSl({ account, marketId, size, mark, entry, label = 'Set', plain = false }: { account: AccountResponse; marketId: string; size: string; mark: string; entry: string; /** The button while none is set; always, with `plain` (beside a rail that shows them). */ label?: string; plain?: boolean }) {
   const w = useWallet()
   const long = dec(size) > 0n
   const mine = (account.triggers ?? []).filter((t) => t.kindOf === 'perp' && t.market === marketId && t.size === 'position')
@@ -296,12 +296,12 @@ function PositionTpSl({ account, marketId, size, mark, entry }: { account: Accou
       onOpenChange={(o) => !o && setErr(null)}
       trigger={
         <button type="button" className={rowButton} title="Set the position's take profit and stop loss">
-          {now.tp || now.sl ? (
+          {!plain && (now.tp || now.sl) ? (
             <span className="num">
               <span className="text-bid">{now.tp ? fmtPrice(now.tp.triggerPrice) : '—'}</span> / <span className="text-ask">{now.sl ? fmtPrice(now.sl.triggerPrice) : '—'}</span>
             </span>
           ) : (
-            'Set'
+            label
           )}
         </button>
       }

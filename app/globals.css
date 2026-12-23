@@ -395,7 +395,21 @@ input[type="number"] {
   input, select, textarea { font-size: 16px !important; }
 }
 
+/* The portfolio: its line drawn in from the left, its dots set down column by column, and every
+   amount blurred while the reader hides them. */
+@keyframes curve-in {
+  from { clip-path: inset(-20px 100% -20px -8px); }
+  to { clip-path: inset(-20px -8px -20px -8px); }
+}
+.curve-in { animation: curve-in 1.1s var(--ease-out-expo) both; }
+@keyframes dot-in {
+  from { opacity: 0; transform: scale(0.2); }
+}
+.dot-in > * { animation: dot-in 0.5s var(--ease-out-expo) both; animation-delay: calc(var(--c) * 12ms); }
+.money { transition: filter 0.3s var(--ease-out-expo); }
+.hide-money .money { filter: blur(0.45em); user-select: none; }
+
 @media (prefers-reduced-motion: reduce) {
-  .rise-word, .rise-in, .reveal, .rule-draw, .flash-in, .print-in, .pop, .swap-in, .sheen, .awaiting, .march { animation: none; }
+  .rise-word, .rise-in, .reveal, .rule-draw, .flash-in, .print-in, .pop, .swap-in, .sheen, .awaiting, .march, .curve-in, .dot-in > * { animation: none; }
   .press:active { transform: none; }
 }

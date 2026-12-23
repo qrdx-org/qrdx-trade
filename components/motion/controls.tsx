@@ -172,7 +172,8 @@ export function LineTabs<T extends string>({
     const b = box.current
     if (el && b && (el.offsetLeft < b.scrollLeft || el.offsetLeft + el.offsetWidth > b.scrollLeft + b.clientWidth))
       b.scrollTo({ left: el.offsetLeft - 24, behavior: 'smooth' })
-  }, [value])
+    // Again when the tabs change: a count that arrives later moves the ones after it.
+  }, [value, key])
   const move = (e: React.KeyboardEvent) => {
     const i = tabs.findIndex((t) => t.id === value)
     const to = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : -1
