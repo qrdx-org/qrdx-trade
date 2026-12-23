@@ -9,29 +9,30 @@ import { moveAt, pnlAt, tidyPrice } from '@/lib/chart/levels'
 import { useApi } from '@/lib/hooks/useApi'
 import { useFeatures } from '@/lib/hooks/useFeatures'
 import { rememberedTarget, rememberTarget } from '@/lib/oco'
-import { orderMarket, protectiveLegError, spotLimitParams, spotProtect, spotTriggerParams } from '@/lib/orders'
-import { spendable } from '@/lib/reserve'
+import { fillsAbout, legSizes, orderMarket, protectiveLegError, spotBuyBack, spotLimitParams, spotProtect, spotTriggerParams, spotWhose } from '@/lib/orders'
+import { orderFunds, spendable } from '@/lib/reserve'
 import type { AccountResponse, AccountTrigger, PnlResponse, SpotMarket } from '@/lib/types'
 import { onPendingChange } from '@/lib/wallet/pending'
 import { useNet, useWallet, type ExchangeRequest } from '@/lib/wallet/WalletContext'
 
-/** What the account paid for what it holds, from its own trades (`/accounts/{a}/pnl`, cached 10 s). */
+/** What the account paid for what it holds, from its own trades (`/accounts/{a}/pnl`, cached 3 s). */
 export function useCostBasis() {
   const { apiBase } = useNet()
   const w = useWallet()
   const pnl = useApi<PnlResponse>(w.tradingAccount ? `${apiBase}/accounts/${w.tradingAccount}/pnl` : null, 15_000)
   const { refresh } = pnl
   useEffect(() => {
-    // Again once the server's own copy has lapsed: the fill that prompted this may be newer than it.
-    let late: ReturnType<typeof setTimeout> | undefined
+    // Again once the server's own copy has lapsed: the fill that prompted this may be newer than it,
+    // and the node's trade history may be a block behind the fill.
+    let late: ReturnType<typeof setTimeout>[] = []
     const off = onPendingChange(() => {
       refresh()
-      clearTimeout(late)
-      late = setTimeout(refresh, 10_500)
+      late.forEach(clearTimeout)
+      late = [3_500, 8_000].map((ms) => setTimeout(refresh, ms))
     })
     return () => {
       off()
-      clearTimeout(late)
+      late.forEach(clearTimeout)
     }
   }, [refresh])
   return pnl.data
@@ -61,12 +62,12 @@ export function useSpotTrading(market: SpotMarket | null, account: AccountRespon
 
     const balance = account?.balances.find((b) => b.asset.address === base.address)
     const free = spendable(balance?.balance ?? '0', base.address, costs.feeReserveQrdx)
-    const cost = pnl?.markets.find((m) => m.kind === 'spot' && m.path === path) ?? null
-    const bought = cost && dec(cost.position) > 0n ? dec(cost.position) : 0n
-    const held = balance ? dec(balance.balance) + dec(balance.inOrders) : 0n
+    const cost = pnl?.markets.find((m) => m.kind === 'spot' && m.path === path)?.held ?? null
+    const bought = dec(cost?.size)
+    const owned = balance ? dec(balance.balance) + dec(balance.inOrders) : 0n
     // Coins bought here and still in the account (some may have been sent away since).
-    const size = bought < held ? bought : held
-    const holds = size > 0n && cost?.avgCost && last && Number(cost.avgCost) > 0
+    const size = bought < owned ? bought : owned
+    const holds = size > 0n && last && Number(cost?.avgCost) > 0
     const [entry, have] = [cost?.avgCost ?? '0', str(size)]
 
     /** Sell-side params for `legs`, over what is free plus what `freed` (an order being replaced) unlocks. */
@@ -91,6 +92,16 @@ export function useSpotTrading(market: SpotMarket | null, account: AccountRespon
       await sendExchangeBatch({ ops: [...old.map((t) => cancelTriggerReq(t)), next].map(({ op, params, gasLimit }) => ({ op, params, gasLimit })), label, market: market.id })
     }
 
+    /** Move a level of an order waiting to buy back, over the same funds. */
+    const rebuy = async (t: AccountTrigger, legs: Partial<Record<Leg, string>>, label: string) => {
+      const highest = [dec(t.limitPrice || str(mul(dec(t.triggerPrice), dec('1.1')))), dec(targetOf(t))].reduce((a, b) => (a > b ? a : b))
+      // Its funds are what the node locked: on an inverted pair its size, shown in the base at the trigger.
+      const funds = round(str(mul(dec(t.size), market.inverted ? dec(t.triggerPrice) : highest)), Math.min(12, quote.decimals), 'down')
+      const { params } = spotBuyBack(market, funds, legs)
+      if (legs.tp && legs.sl) rememberTarget(path, legs.sl, legs.tp)
+      await sendExchangeBatch({ ops: [cancelTriggerReq(t), { op: 'PLACE_ORDER', params }].map(({ op, params }) => ({ op, params })), label, market: market.id })
+    }
+
     const orders: ChartOrder[] = (account?.spotOrders ?? [])
       .filter((o) => o.path === path)
       .map((o) => ({
@@ -108,6 +119,7 @@ export function useSpotTrading(market: SpotMarket | null, account: AccountRespon
             }
           : { fixed: 'This network’s node cannot change an order in place. Cancel it and place it again.' }),
         cancel: () => send({ op: 'CANCEL_ORDER', params: { order_id: o.orderId, pair: o.pair }, label: `Cancel ${o.side} ${o.amount} ${base.symbol} @ ${o.price}`, market: market.id }),
+        ...(trading ? { asMarket: { ticket: { side: o.side, kind: 'market' as const, spend: orderFunds(o, o.side === 'buy' ? quote.decimals : base.decimals), replaces: o.orderId }, fillsAt: fillsAbout(market, o.side) ?? last ?? o.price } } : {}),
       }))
     for (const t of mine) {
       const target = targetOf(t)
@@ -119,7 +131,9 @@ export function useSpotTrading(market: SpotMarket | null, account: AccountRespon
       const leg: Leg = t.kind === 'tp' ? 'tp' : 'sl'
       const movable = !blind && (!t.limitPrice || (leg === 'tp' && t.limitPrice === t.triggerPrice) || t.kind === 'oco')
       const move = async (l: Leg, price: string) => {
-        if (exit) return replace([t], both(l, price), `Move ${LEG[l].toLowerCase()} to ${price} ${quote.symbol}`)
+        const label = `Move ${LEG[l].toLowerCase()} to ${price} ${quote.symbol}`
+        if (exit) return replace([t], both(l, price), label)
+        if (t.kind === 'oco' || t.limitPrice) return rebuy(t, both(l, price), label)
         const next: ExchangeRequest = { op: 'PLACE_ORDER', params: spotTriggerParams(market, t.side, t.kind === 'tp' ? 'take_profit' : 'stop_loss', price, t.size), label: '', market: market.id }
         await sendExchangeBatch({ ops: [cancelTriggerReq(t), next].map(({ op, params }) => ({ op, params })), label: `Move stop to ${price} ${quote.symbol}`, market: market.id })
       }
@@ -128,7 +142,8 @@ export function useSpotTrading(market: SpotMarket | null, account: AccountRespon
         : 'This one has its own limit price. Cancel it and place it again to change it.'
       orders.push({
         id: t.kind === 'oco' ? `${t.orderId}:sl` : t.orderId,
-        kind: exit ? leg : 'stop',
+        // Buying back after a sale has both levels; a buy stop on its own is only that.
+        kind: exit || t.kind !== 'sl' ? leg : 'stop',
         side: t.side,
         price: t.triggerPrice,
         sizeText,
@@ -183,7 +198,11 @@ export function useSpotTrading(market: SpotMarket | null, account: AccountRespon
       orders,
       fills: (pnl?.trades ?? []).filter((t) => t.market === `${base.symbol}/${quote.symbol}`).map((t) => ({ time: t.time, side: t.side, price: t.price, amount: t.amount })),
       snap,
-      check: (leg, price, long) => (last ? protectiveLegError(long, leg, price, last, 'the last price') : null),
+      check: (leg, price, long, fillsAt) => {
+        const against = fillsAt || last
+        return against ? protectiveLegError(long, leg, price, against, fillsAt ? 'the price it fills at' : 'the last price', fillsAt || !long ? spotWhose(long ? 'buy' : 'sell') : undefined) : null
+      },
+      covers: (side, sure, entry, legs) => legSizes(market, side, sure, entry, legs),
       result: (leg, price) => {
         if (!holds) return null
         const amount = sells(leg, price)

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import { AlertTriangle, ChevronDown, ChevronUp, X } from 'lucide-react'
 import { iconButton, LineTabs, Shimmer, Tip } from '@/components/motion'
 import { useTicket, useTicketDraft } from '@/components/trade/ticket/store'
+import { size as fmtSize } from '@/lib/format'
 import { useWide } from '@/lib/hooks/useMedia'
 import { cn } from '@/lib/utils'
 
@@ -88,7 +89,7 @@ export function Terminal({
   // ── The order form on a phone ──
   const [sheet, setSheet] = useState(false)
   const store = useTicket()
-  useEffect(() => store.onPatch((p) => (p.side || p.kind) && setSheet(true)), [store])
+  useEffect(() => store.onPatch((p) => !p.quiet && (p.side || p.kind) && setSheet(true)), [store])
   useEffect(() => {
     if (!sheet || wide) return
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && setSheet(false)
@@ -211,7 +212,7 @@ function FocusTicket({ verbs }: { verbs: [string, string] }) {
   if (!d || !Number(d.size)) return null
   return (
     <p className="menu pop num pointer-events-none fixed bottom-4 left-1/2 z-[46] -translate-x-1/2 px-4 py-2 text-xs text-muted-foreground">
-      Order form: <span className={d.side === 'buy' ? 'text-bid' : 'text-ask'}>{d.side === 'buy' ? verbs[0] : verbs[1]}</span> {d.size}. Press Esc to go back and send it.
+      Order form: <span className={d.side === 'buy' ? 'text-bid' : 'text-ask'}>{d.side === 'buy' ? verbs[0] : verbs[1]}</span> {fmtSize(d.size)}. Press Esc to go back and send it.
     </p>
   )
 }

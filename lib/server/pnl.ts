@@ -12,6 +12,9 @@
  *           short against holding them, realized when bought back. What is open is marked at
  *           the market's pool price now (its last trade without a pool).
  *
+ *           Beside it, `held` follows only the coins bought here and not sold since: what the
+ *           account sees as its holding, and what a take profit or stop loss protects.
+ *
  * The series steps at every spot trade and perps realization: realized PnL so far plus each spot
  * market's open PnL marked at its latest trade then. USD values use today's prices (index or pool
  * route), labelled.
@@ -20,7 +23,7 @@
 import { isNativeAsset, marketPath, preferredOrder } from '../assets'
 import { Dec, abs, dec, div, mul, str } from '../decimal'
 import { isInverted } from '../pairs'
-import type { PnlMarket, PnlResponse, PnlTrade } from '../types'
+import type { PnlHeld, PnlMarket, PnlResponse, PnlTrade } from '../types'
 import { cached } from './cache'
 import { nowSec } from './http'
 import { nodeTickers, nodeTrades } from './market-data'
@@ -31,6 +34,8 @@ import { UsdQuote, usdQuotes } from './usd'
 import { mapLimit } from './util'
 
 const ONE = dec('1')
+/** How long an account's PnL is served from cache. */
+export const PNL_CACHE_SEC = 3
 const TRADE_WINDOW = 1000
 const EVENT_WINDOW = 1000
 /** history_getTrades pages (its MAX_PAGE) read per account: 5,000 trades. */
@@ -84,7 +89,8 @@ export interface SpotBook {
 }
 
 export function accountPnl(net: Net, address: string): Promise<PnlResponse> {
-  return cached(net.key(`pnl:${address.toLowerCase()}`), 10_000, () => build(net, address))
+  // Short: a buy should be in the holdings a moment after it fills.
+  return cached(net.key(`pnl:${address.toLowerCase()}`), PNL_CACHE_SEC * 1000, () => build(net, address))
 }
 
 async function build(net: Net, address: string): Promise<PnlResponse> {
@@ -156,6 +162,7 @@ async function build(net: Net, address: string): Promise<PnlResponse> {
       positionSymbol: b.symbol,
       avgCost: book.pos !== 0n ? str(div(book.cost, book.pos)) : null,
       last: str(last),
+      held: heldAt(replayHeld(shown), last),
     })
   }
 
@@ -202,6 +209,7 @@ async function build(net: Net, address: string): Promise<PnlResponse> {
       positionSymbol: base ?? id,
       avgCost: p ? p.entry_price : null,
       last: p ? p.mark_price : null,
+      held: null,
     })
   }
 
@@ -301,6 +309,50 @@ export function orientFill(f: Pick<RawFill, 'time' | 'side' | 'price' | 'amount'
   const amount = dec(f.amount)
   if (!inverted || price <= 0n) return { time: f.time, side: f.side, price, amount }
   return { time: f.time, side: f.side === 'buy' ? 'sell' : 'buy', price: div(ONE, price), amount: mul(amount, price) }
+}
+
+export interface HeldBook {
+  size: Dec
+  /** What the coins still held cost, in quote. */
+  cost: Dec
+  realized: Dec
+}
+
+/**
+ * The coins bought on one market and still held, at their average cost (trades oldest first). A sale
+ * comes out of them first; selling beyond them (coins received, or held from before) touches nothing
+ * here, so what is bought after such a sale is a holding of its own.
+ */
+export function replayHeld(fills: SpotFill[]): HeldBook {
+  const h: HeldBook = { size: 0n, cost: 0n, realized: 0n }
+  let most = 0n
+  for (const f of fills) {
+    if (f.price <= 0n || f.amount <= 0n) continue
+    if (f.side === 'buy') {
+      h.size += f.amount
+      h.cost += mul(f.price, f.amount)
+      if (h.size > most) most = h.size
+      continue
+    }
+    const sold = f.amount < h.size ? f.amount : h.size
+    if (sold <= 0n) continue
+    const cost = sold === h.size ? h.cost : div(mul(h.cost, sold), h.size)
+    h.realized += mul(sold, f.price) - cost
+    h.size -= sold
+    h.cost -= cost
+    // Selling all of it is rounded down to what can be signed: what that leaves is no holding.
+    if (h.size * 1_000_000_000n < most) {
+      h.size = h.cost = 0n
+      most = 0n
+    }
+  }
+  return h
+}
+
+/** A holding marked at `last`; null when nothing bought here is left. */
+export function heldAt(h: HeldBook, last: Dec): PnlHeld | null {
+  if (h.size <= 0n) return null
+  return { size: str(h.size), avgCost: str(div(h.cost, h.size)), unrealized: str(mul(h.size, last) - h.cost), realized: str(h.realized) }
 }
 
 /** Signed average-cost replay of one market's trades (oldest first), in its quote token. */

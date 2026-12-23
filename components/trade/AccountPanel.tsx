@@ -77,7 +77,7 @@ export function BalancesTable({ account }: { account: AccountResponse | null }) 
  */
 export function HoldingsTable({ pnl, path, position, unit }: { pnl: PnlResponse | null; path: string; position: ChartPosition | null; unit: string }) {
   const rows = useMemo(
-    () => (pnl?.markets ?? []).filter((m) => m.kind === 'spot' && dec(m.position) > 0n).sort((a, b) => Number(b.path === path) - Number(a.path === path) || Number(b.volumeUsd ?? 0) - Number(a.volumeUsd ?? 0)),
+    () => (pnl?.markets ?? []).flatMap((m) => (m.held ? [{ ...m, ...m.held }] : [])).sort((a, b) => Number(b.path === path) - Number(a.path === path) || Number(b.volumeUsd ?? 0) - Number(a.volumeUsd ?? 0)),
     [pnl, path]
   )
   if (!pnl) return <LoadingRows />
@@ -86,7 +86,7 @@ export function HoldingsTable({ pnl, path, position, unit }: { pnl: PnlResponse 
     <Table minWidth={820} head={[{ label: 'Market', left: true }, { label: 'Bought and held' }, { label: 'Avg. cost' }, { label: 'Last' }, { label: 'Value' }, { label: 'Unrealized' }, { label: 'Realized' }, { label: '' }]}>
       {rows.map((m) => {
         const here = m.path === path && position
-        const size = here ? here.size : m.position
+        const size = here ? here.size : m.size
         const last = here ? here.last : m.last
         const unrealized = here ? here.pnl : m.unrealized
         return (
@@ -106,7 +106,7 @@ export function HoldingsTable({ pnl, path, position, unit }: { pnl: PnlResponse 
             </Cell>
             <Cell className={cn('font-medium', tone(unrealized))}>
               {signedMoney(unrealized, '')}
-              {last && m.avgCost && Number(m.avgCost) > 0 && <span className="block text-[11px] font-normal">{signedPercent(moveAt(last, m.avgCost, true))}</span>}
+              {last && Number(m.avgCost) > 0 && <span className="block text-[11px] font-normal">{signedPercent(moveAt(last, m.avgCost, true))}</span>}
             </Cell>
             <Cell className={tone(m.realized)}>{signedMoney(m.realized, '')}</Cell>
             <Cell>

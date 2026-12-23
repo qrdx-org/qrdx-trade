@@ -174,6 +174,16 @@ over it, placed with the chart's own scales (`useChartFrame.ts`).
   reads *Confirm in wallet*, *On its way*, and settles when the account shows the change.
 - **Pulling a TP or SL** out of a position or a new order's entry adds one. Clicking a level types it
   as a price, a percentage or an amount; Close on the position takes a share of it.
+- **On a spot limit order** a TP or SL makes it a market order, which can carry them on any pair and
+  either side. Out of the limit being written, the form switches to Market for the same size; out of
+  one resting on the book, the form gets a market order in its place, and sending it is one `BATCH`
+  of `CANCEL_ORDER` + `SWAP` + `PLACE_ORDER`. Nothing is sent by the drag, and Escape puts the form
+  back. (A perps limit carries them as it is.)
+- **A spot holding** is what was bought on that market and not sold since (`held` in
+  `/accounts/{a}/pnl`), so coins sold from elsewhere never hide it.
+- **What a new market order's TP and SL are judged against** is the price it fills at: the swap in
+  the same batch makes that the pair's last price before the node looks at them. Until a quote
+  arrives the form uses the last one's price, or the better of the pools and the book (`fillsAbout`).
 - **What a page can do** is a `ChartTrading` (`chart/types.ts`), built by
   `trade/trading/usePerpTrading.ts` and `useSpotTrading.ts`; the chart itself knows no market type.
 - **An OCO's target**: `perp_getTriggers` reports its stop but not its `tp_price`, so the site shows
@@ -357,6 +367,7 @@ Operations of nodes from 2026-10 (qrdx-node docs/TRADING_FEATURES.md), offered o
 | Spot stop (form's Stop tab) | `PLACE_ORDER` | `order_type` `stop_loss` / `take_profit`, `trigger_price`, `amount`, optional `price` (its limit); inverted like a limit order (`spotTriggerParams`) |
 | Time in force, hidden, iceberg | `PLACE_ORDER` / `PERP_ORDER` | `tif` `gtc` / `alo` / `ioc` / `fok`, `hidden: true`, `display_size` (in token0 for spot) |
 | Spot buy with TP / SL | `PLACE_ORDER` | `tp` / `sl` `{trigger_price}`: one sell trigger holding exactly what the buy bought (uninverted pairs only) |
+| Market buy or sell with TP / SL | `BATCH` | `SWAP`, then `PLACE_ORDER` `stop_loss` / `take_profit` / `oco` over the least it may return: a buy's sells again (`spotProtect`), a sale's buys back with the proceeds (`spotBuyBack`) |
 | Edit an order | `PERP_MODIFY` / `MODIFY_ORDER` | `order_id`, the size or amount that should be left, `price` (a trigger: `trigger_price`) |
 | Several at once (cancel all, deposit + order, replace a TP/SL) | `qrdx_sendExchangeBatch` | the wallet sends them as one `BATCH`, all or nothing, up to 20 |
 | Multi-hop swap | `SWAP` | `path` (the route's tokens), `amount_in`, final `min_amount_out` |

@@ -445,7 +445,7 @@ transactions).
 
 ### `GET /api/v1/accounts/{address}/pnl`
 
-Trading PnL, rebuilt from the node's market data (cached 10 s).
+Trading PnL, rebuilt from the node's market data (cached 3 s).
 
 ```json
 { "address": "0xPQ…",
@@ -461,7 +461,9 @@ Trading PnL, rebuilt from the node's market data (cached 10 s).
                  "realized": "69721.97", "realizedUsd": "…",
                  "unrealized": "68512.4", "unrealizedUsd": "…",
                  "position": "748785125", "positionSymbol": "CLAV",
-                 "avgCost": "0.00011957", "last": "0.0002" } ],
+                 "avgCost": "0.00011957", "last": "0.0002",
+                 "held": { "size": "748785125", "avgCost": "0.00011957",
+                           "unrealized": "68512.4", "realized": "69721.97" } } ],
   "perpUnit": "QRDX",
   "window": { "from": 1791219332, "truncated": false },
   "source": "node", "asOf": … }
@@ -475,6 +477,12 @@ Trading PnL, rebuilt from the node's market data (cached 10 s).
   `(price − average cost) × amount`; selling more than was bought (coins held
   from before, or received) leaves `position` negative, measured against holding
   them and realized when bought back. What is open is marked at `last`.
+  - `held` (spot; `null` when nothing is left, and for perps) follows only the coins bought on
+    that market and not sold since, at their average cost: a sale comes out of them first, and
+    selling more than was bought there does not count against what is bought later. It is what
+    the site shows as a holding, on the chart and in the portfolio. `position` nets every trade,
+    so an account that sold coins it was sent and then bought some has a negative `position`
+    and a `held` of what it bought. The totals and the series use the signed figures.
 - **Perps**: every fill the account was in (`perp_getEvents`) with the PnL the
   clearinghouse realized on it, in collateral units (`perpUnit`); open
   positions' unrealized PnL at mark.

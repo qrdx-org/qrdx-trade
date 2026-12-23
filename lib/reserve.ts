@@ -7,13 +7,21 @@
  */
 
 import { isNativeAsset } from './assets'
-import { dec, str } from './decimal'
+import { dec, mul, round, str } from './decimal'
 
 /** What of `balance` an order, swap or deposit can take: all of a token, QRDX less the reserve. */
 export function spendable(balance: string, asset: string | null | undefined, reserve: string | null | undefined): string {
   if (!reserve || !isNativeAsset(asset)) return balance
   const left = dec(balance) - dec(reserve)
   return left > 0n ? str(left) : '0'
+}
+
+/**
+ * What a resting limit holds and gives back when it is cancelled: the quote for a buy, the base for a
+ * sale. Rounded down, as prices shown the other way round from the node's lose their last digit.
+ */
+export function orderFunds(o: { side: 'buy' | 'sell'; price: string; remaining: string }, decimals = 18): string {
+  return round(o.side === 'buy' ? str(mul(dec(o.remaining), dec(o.price))) : o.remaining, Math.min(6, decimals), 'down')
 }
 
 /** The node's refusal for touching the reserve, said for a person; any other error unchanged. */

@@ -13,7 +13,7 @@ import { moveAt, signedMoney, signedPercent } from '@/lib/chart/levels'
 import { dec, div, mul, str } from '@/lib/decimal'
 import { fixed, price as fmtPrice, size as fmtSize } from '@/lib/format'
 import { useFeatures } from '@/lib/hooks/useFeatures'
-import type { AccountResponse, AccountTrigger, PnlMarket, PnlResponse } from '@/lib/types'
+import type { AccountResponse, AccountTrigger, PnlHeld, PnlMarket, PnlResponse } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 type Position = NonNullable<AccountResponse['perp']>['positions'][string]
@@ -29,7 +29,8 @@ export function openCount(a: AccountResponse): { positions: [string, Position][]
 }
 
 /** What was bought on spot markets and is still held. */
-export const spotHeld = (pnl: PnlResponse | null): PnlMarket[] => (pnl?.markets ?? []).filter((m) => m.kind === 'spot' && dec(m.position) > 0n && !!m.avgCost && !!m.last)
+export const spotHeld = (pnl: PnlResponse | null): HeldMarket[] => (pnl?.markets ?? []).filter((m): m is HeldMarket => !!m.held && !!m.last)
+type HeldMarket = PnlMarket & { held: PnlHeld; last: string }
 
 /** The stop and target waiting on a market, as marks for a rail. */
 function legs(triggers: AccountTrigger[]): RailMark[] {
@@ -104,24 +105,25 @@ export function PerpCard({ id, account, readOnly, unit = collateralLabel(account
 }
 
 /** Coins bought on a spot market and still held, against what was paid for them. */
-export function SpotCard({ m, account }: { m: PnlMarket; account: AccountResponse }) {
+export function SpotCard({ m, account }: { m: HeldMarket; account: AccountResponse }) {
+  const { held } = m
   const waiting = (account.triggers ?? []).filter((t) => t.kindOf === 'spot' && t.path === m.path)
   return (
     <article className={TILE}>
-      <Head href={m.path} name={m.market} long={null} sub="Bought and held" pnl={m.unrealized} unit={m.unit} percent={signedPercent(moveAt(m.last!, m.avgCost!, true))} />
+      <Head href={m.path} name={m.market} long={null} sub="Bought and held" pnl={held.unrealized} unit={m.unit} percent={signedPercent(moveAt(m.last, held.avgCost, true))} />
       <PriceRail
-        good={!m.unrealized.startsWith('-')}
-        from={{ price: Number(m.avgCost), label: 'Paid on average', value: fmtPrice(m.avgCost) }}
+        good={!held.unrealized.startsWith('-')}
+        from={{ price: Number(held.avgCost), label: 'Paid on average', value: fmtPrice(held.avgCost) }}
         now={{ price: Number(m.last), label: 'Now', value: fmtPrice(m.last) }}
         ends={legs(waiting)}
       />
       <div className="mt-6 flex flex-wrap items-end justify-between gap-4 border-t border-foreground/[0.07] pt-5">
         <dl className="flex gap-7">
           <Fact k="Holding">
-            <span className="money">{fmtSize(m.position)}</span> {m.positionSymbol}
+            <span className="money">{fmtSize(held.size)}</span> {m.positionSymbol}
           </Fact>
           <Fact k="Worth">
-            <span className="money">{fixed(str(mul(dec(m.position), dec(m.last!))), 2)}</span> {m.unit}
+            <span className="money">{fixed(str(mul(dec(held.size), dec(m.last))), 2)}</span> {m.unit}
           </Fact>
         </dl>
         <Link href={m.path} className={rowButton}>

@@ -33,6 +33,8 @@ interface Grab {
   /** Told to the wallet on release; `live` changes something on this page as it moves. */
   drop?: (price: string) => Promise<void>
   live?: (price: string) => void
+  /** Put back what `live` changed, when the drag is given up. */
+  undo?: () => void
   check?: (price: string) => string | null
 }
 interface Line {
@@ -194,7 +196,9 @@ export function TradeLines({
     }
     const cancel = () => {
       stop()
-      if (from !== null) grab.live?.(from)
+      if (!moved) return
+      if (grab.undo) grab.undo()
+      else if (from !== null) grab.live?.(from)
     }
     const esc = (ev: KeyboardEvent) => {
       if (ev.key !== 'Escape') return
@@ -223,14 +227,15 @@ export function TradeLines({
       key,
       kind: 'order',
       order: o,
-      leg,
+      // One that opens or buys back is not measured against what is held.
+      leg: o.closes ? leg : null,
       price,
       tone: leg ? (leg === 'tp' ? 'bid' : 'ask') : o.side === 'buy' ? 'bid' : 'ask',
       dash: leg ? '6 4' : o.kind === 'stop' ? '2 4' : '4 3',
-      label: leg ? leg.toUpperCase() : `${o.kind === 'stop' ? 'Stop' : 'Limit'} ${o.side}`,
+      label: leg ? `${leg.toUpperCase()}${o.closes ? '' : ` ${o.side}`}` : `${o.kind === 'stop' ? 'Stop' : 'Limit'} ${o.side}`,
       size: o.sizeText,
       result: o.closes && leg ? trading!.result(leg, price) : null,
-      grab: o.move ? (leg && o.closes ? legGrab(leg, o.move) : { leg, drop: o.move }) : undefined,
+      grab: o.move ? (leg && o.closes ? legGrab(leg, o.move) : { leg, drop: o.move, check: leg ? (p) => trading!.check(leg, p, o.side === 'sell') : undefined }) : undefined,
     })
   }
   for (const leg of ['tp', 'sl'] as const) {
@@ -239,10 +244,32 @@ export function TradeLines({
     if (position && price && !has(leg)) lines.push({ key, kind: 'order', leg, price, tone: leg === 'tp' ? 'bid' : 'ask', dash: '6 4', label: leg.toUpperCase(), result: trading!.result(leg, price) })
   }
   const written = draft && isAmount(draft.entry) && dec(draft.entry) > 0n ? draft : null
-  const engaged = !!written && ((isAmount(written.size) && dec(written.size) > 0n && written.field !== null) || !!written.tp || !!written.sl)
   const draftSize = written && isAmount(written.size) ? written.size : '0'
-  const draftResult = (price: string): LegResult | null =>
-    written && isAmount(price) ? { value: pnlAt(price, written.entry, written.side === 'buy' ? draftSize : `-${draftSize}`), percent: moveAt(price, written.entry, written.side === 'buy') } : null
+  const engaged = !!written && (dec(draftSize) > 0n || !!written.tp || !!written.sl)
+  /** What the order being written would make at `price`, on the part of it that leg covers there. */
+  const draftResult = (leg: Leg, price: string): LegResult | null => {
+    if (!written || !isAmount(price) || dec(price) <= 0n) return null
+    const buys = written.side === 'buy'
+    const sure = written.sure || draftSize
+    const other: Leg = leg === 'tp' ? 'sl' : 'tp'
+    const part = trading?.covers?.(written.side, sure, written.entry, { [leg]: price, ...(written[other] && dec(written[other]) > 0n ? { [other]: written[other] } : {}) })[leg] ?? sure
+    const all = dec(part) * 1000n >= dec(sure) * 995n
+    return { value: pnlAt(price, written.entry, buys ? part : `-${part}`), percent: moveAt(price, written.entry, buys), ...(all ? {} : { size: fmtSize(part) }) }
+  }
+  /** Set the draft's level from the chart. A limit order becomes a market one with it, and giving the drag up puts the limit back. */
+  const draftGrab = (leg: Leg): Grab => {
+    const was = written!
+    const kind = was.protects === 'market' ? ({ kind: 'market' } as const) : {}
+    return { leg, live: (p) => patch!({ ...kind, [leg]: p, quiet: true }), undo: () => patch!({ kind: was.kind, tp: was.tp, sl: was.sl, quiet: true }), check: (p) => trading?.check(leg, p, was.side === 'buy', was.now) ?? null }
+  }
+  /** A take profit or stop loss pulled out of a resting limit: the form gets a market order in its place, to look at and send. */
+  const turnGrab = (o: ChartOrder, leg: Leg): Grab => {
+    const { ticket, fillsAt } = o.asMarket!
+    return { leg, live: (p) => patch!({ ...ticket, [leg]: p, quiet: true }), undo: () => patch!({ replaces: '', quiet: true }), check: (p) => trading?.check(leg, p, o.side === 'buy', fillsAt) ?? null }
+  }
+  const turn = (o: ChartOrder, leg: Leg) => turnGrab(o, leg).live!(offset(o.asMarket!.fillsAt, (leg === 'tp') === (o.side === 'buy'), leg, snap))
+  /** A clicked TP or SL starts from where the order fills: for a limit that turns into a market order, the price now. */
+  const placeLeg = (leg: Leg) => draftGrab(leg).live!(offset(written!.now || written!.entry, (leg === 'tp') === (written!.side === 'buy'), leg, snap))
   if (written && engaged && patch) {
     const { side, field } = written
     lines.push({
@@ -252,14 +279,14 @@ export function TradeLines({
       tone: side === 'buy' ? 'bid' : 'ask',
       dash: '3 5',
       label: `${side === 'buy' ? 'Buy' : 'Sell'} ${written.kind}`,
-      size: dec(draftSize) > 0n ? `${draftSize}` : undefined,
+      size: dec(draftSize) > 0n ? (field ? draftSize : fmtSize(draftSize)) : undefined,
       grab: field ? { leg: null, live: (p) => patch({ [field]: p }) } : undefined,
     })
     for (const leg of ['tp', 'sl'] as const) {
       const key = `draft:${leg}`
       const price = drag?.key === key ? drag.price : written[leg]
       if (!isAmount(price) || dec(price) <= 0n) continue
-      lines.push({ key, kind: 'draft', leg, price, tone: leg === 'tp' ? 'bid' : 'ask', dash: '3 5', label: leg.toUpperCase(), result: draftResult(price), grab: { leg, live: (p) => patch({ [leg]: p }), check: (p) => trading?.check(leg, p, side === 'buy') ?? null } })
+      lines.push({ key, kind: 'draft', leg, price, tone: leg === 'tp' ? 'bid' : 'ask', dash: '3 5', label: leg.toUpperCase(), result: draftResult(leg, price), grab: draftGrab(leg) })
     }
   }
 
@@ -368,7 +395,8 @@ export function TradeLines({
               'pointer-events-auto absolute left-3 flex h-[26px] items-stretch overflow-hidden whitespace-nowrap rounded-full border bg-popover/95 text-[11px] shadow-[0_2px_12px_rgb(0_0_0/0.18)] backdrop-blur-md transition-[box-shadow,border-color] duration-300',
               l.kind === 'draft' && 'border-dashed',
               moving && 'shadow-[0_8px_28px_rgb(0_0_0/0.35)]',
-              busy && 'awaiting'
+              busy && 'awaiting',
+              l.order && draft?.replaces === l.order.id && 'opacity-60'
             )}
             style={{ top: tops[i] - PILL / 2, borderColor: moving && drag.error ? INK.ask : `color-mix(in srgb, ${INK[l.tone]} ${moving || hover === l.key ? 85 : 42}%, transparent)`, maxWidth: Math.max(120, width - 24) }}
             onPointerEnter={() => setHover(l.key)}
@@ -430,17 +458,19 @@ export function TradeLines({
                 )}
               </>
             )}
+            {l.order?.asMarket &&
+              patch &&
+              !busy &&
+              draft?.replaces !== l.order.id &&
+              (['tp', 'sl'] as const).map((leg) => (
+                <Handle key={leg} leg={leg} note="Puts a market order in its place in the form. Nothing is sent until you confirm it there." onPointerDown={(e) => begin(e, `draft:${leg}`, null, turnGrab(l.order!, leg), () => turn(l.order!, leg))} onOpen={() => turn(l.order!, leg)} />
+              ))}
             {l.key === 'draft:entry' &&
               written!.protects &&
               (['tp', 'sl'] as const).map(
                 (leg) =>
                   !written![leg] && (
-                    <Handle
-                      key={leg}
-                      leg={leg}
-                      onPointerDown={(e) => begin(e, `draft:${leg}`, null, { leg, live: (p) => patch!({ [leg]: p }) }, () => patch!({ [leg]: offset(written!.entry, (leg === 'tp') === (written!.side === 'buy'), leg, snap) }))}
-                      onOpen={() => patch!({ [leg]: offset(written!.entry, (leg === 'tp') === (written!.side === 'buy'), leg, snap) })}
-                    />
+                    <Handle key={leg} leg={leg} note={written!.protects === 'market' ? 'Makes this a market order.' : undefined} onPointerDown={(e) => begin(e, `draft:${leg}`, null, draftGrab(leg), () => placeLeg(leg))} onOpen={() => placeLeg(leg)} />
                   )
               )}
             {l.order?.cancel && !busy && <Remove label={`Cancel ${l.leg ? LEG_NAME[l.leg].toLowerCase() : 'order'}`} onClick={() => void l.order!.cancel!().catch((e: Error) => toast({ title: 'Nothing was changed', body: e.message, tone: 'ask' }))} />}
@@ -472,7 +502,7 @@ export function TradeLines({
             verb={live && !drop ? 'Use this price' : 'Move'}
             snap={snap}
             check={l.grab!.check}
-            result={l.leg ? (p) => (l.kind === 'draft' ? draftResult(p) : trading!.result(l.leg!, p)) : undefined}
+            result={l.leg ? (p) => (l.kind === 'draft' ? draftResult(l.leg!, p) : trading!.result(l.leg!, p)) : undefined}
             steps={l.leg && entryOf(l) ? { from: entryOf(l)!, up: (l.leg === 'tp') === (l.kind === 'draft' ? written!.side === 'buy' : position?.long !== false) } : undefined}
             onSubmit={(p) => {
               close()
@@ -502,7 +532,7 @@ export function TradeLines({
             <span
               key={`tag-${l.key}`}
               className={cn('num absolute flex h-[18px] items-center justify-end rounded-l-[3px] pr-1.5 text-[11px] font-medium', drag?.key === l.key && 'z-[1]')}
-              style={{ top: tagTops.get(l.key)! - TAG / 2, right: 0, width: axis - 1, background: INK[l.tone], color: l.tone === 'ask' || l.tone === 'bid' ? '#fff' : 'hsl(var(--background))', opacity: l.kind === 'draft' ? 0.8 : 1 }}
+              style={{ top: tagTops.get(l.key)! - TAG / 2, right: 0, width: axis - 1, background: l.kind === 'draft' ? `color-mix(in srgb, ${INK[l.tone]} 78%, hsl(var(--background)))` : INK[l.tone], color: l.tone === 'ask' || l.tone === 'bid' ? '#fff' : 'hsl(var(--background))' }}
             >
               {fmtPrice(l.price, Number(l.price))}
             </span>
@@ -521,14 +551,14 @@ export function TradeLines({
 /** Where a clicked TP or SL starts: 5 % for a target, 2 % for a stop. */
 const offset = (entry: string, up: boolean, leg: Leg, snap: (p: number) => string) => snap(Number(entry) * (1 + (up ? 1 : -1) * (leg === 'tp' ? 0.05 : 0.02)))
 
-function Handle({ leg, onPointerDown, onOpen }: { leg: Leg; onPointerDown: (e: React.PointerEvent) => void; onOpen: () => void }) {
+function Handle({ leg, note, onPointerDown, onOpen }: { leg: Leg; note?: string; onPointerDown: (e: React.PointerEvent) => void; onOpen: () => void }) {
   return (
     <button
       type="button"
       onPointerDown={onPointerDown}
       onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onOpen())}
       aria-label={`Add a ${LEG_NAME[leg].toLowerCase()}`}
-      title={`Drag to set a ${LEG_NAME[leg].toLowerCase()}, or click to type one`}
+      title={`Drag to set a ${LEG_NAME[leg].toLowerCase()}, or click to add one.${note ? ` ${note}` : ''}`}
       className={cn('touch-none cursor-ns-resize border-l border-foreground/10 px-2 font-medium transition-colors', leg === 'tp' ? 'text-bid hover:bg-bid hover:text-white' : 'text-ask hover:bg-ask hover:text-white')}
     >
       {leg.toUpperCase()}
@@ -563,7 +593,7 @@ function PositionText({ position: p, unit }: { position: NonNullable<ChartTradin
         {fmtSize(p.size)} {p.symbol}
       </span>
       <span className={cn('font-semibold', loss ? 'text-ask' : 'text-bid')}>{signedMoney(p.pnl, unit)}</span>
-      {p.percent && <span className={cn('hidden @sm:inline', loss ? 'text-ask/80' : 'text-bid/80')}>{signedPercent(p.percent)}</span>}
+      {p.percent && <span className={cn('hidden @[26rem]:inline', loss ? 'text-ask/80' : 'text-bid/80')}>{signedPercent(p.percent)}</span>}
     </>
   )
 }

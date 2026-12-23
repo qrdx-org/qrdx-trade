@@ -83,9 +83,13 @@ export function PerpOrderForm({ market, book, account }: { market: PerpMarket; b
       if (!p.kind) setKind('stop')
     }
     if (p.size !== undefined) (setSizeIn('base'), setSizeText(p.size))
-    if (p.tp !== undefined) setTp(p.tp)
-    if (p.sl !== undefined) setSl(p.sl)
-    if (p.tp || p.sl) (setWithTpSl(true), setReduceOnly(false))
+    if (p.tp !== undefined || p.sl !== undefined) {
+      const next = { tp: p.tp ?? (withTpSl ? tp : ''), sl: p.sl ?? (withTpSl ? sl : '') }
+      setTp(next.tp)
+      setSl(next.sl)
+      setWithTpSl(!!(next.tp || next.sl))
+      if (next.tp || next.sl) setReduceOnly(false)
+    }
     setMsg(null)
   })
   useEffect(() => {
@@ -197,7 +201,7 @@ export function PerpOrderForm({ market, book, account }: { market: PerpMarket; b
             field: kind === 'limit' ? 'price' : kind === 'stop' ? 'trigger' : null,
             tp: attach && isAmount(tp) ? tp : '',
             sl: attach && isAmount(sl) ? sl : '',
-            protects: canAttach,
+            protects: canAttach ? 'order' : null,
           }
     )
   }, [publish, side, kind, size, entry, attach, canAttach, tp, sl])

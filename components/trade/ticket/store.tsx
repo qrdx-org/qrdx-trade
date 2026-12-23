@@ -17,8 +17,17 @@ export interface TicketDraft {
   field: 'price' | 'trigger' | null
   tp: string
   sl: string
-  /** The form can attach a take profit and a stop loss to this order. */
-  protects: boolean
+  /**
+   * Whether the chart offers it a take profit and a stop loss: 'order', it carries them as it is;
+   * 'market', setting one from the chart makes it a market order, which carries them.
+   */
+  protects: 'order' | 'market' | null
+  /** The part of `size` a take profit or stop loss can count on, when that is less (a market order's slippage). */
+  sure?: string
+  /** Spot: where it fills as a market order now, which is what a take profit or stop loss sent with it is judged against. */
+  now?: string
+  /** The resting order this one takes the place of. */
+  replaces?: string
 }
 
 /** What another part of the page asks the form to fill in. The form never sends anything by itself. */
@@ -30,6 +39,12 @@ export interface TicketPatch {
   size?: string
   tp?: string
   sl?: string
+  /** What a market order spends: the quote for a buy, the base for a sale. */
+  spend?: string
+  /** A resting order to cancel in the same step, its funds going into this one; '' to leave it after all. */
+  replaces?: string
+  /** Set from the chart, where it shows: on a phone the form stays closed instead of opening over the drag. */
+  quiet?: boolean
 }
 
 interface Store {

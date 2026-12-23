@@ -47,6 +47,8 @@ export interface ChartOrder {
   cancel?: () => Promise<void>
   /** It closes (part of) the position: its result is shown. */
   closes?: boolean
+  /** Fills the form with a market order in place of this one, which can carry a take profit and a stop loss, and about where that fills. */
+  asMarket?: { ticket: TicketPatch; fillsAt: string }
 }
 
 export interface ChartFill {
@@ -64,10 +66,12 @@ export interface ChartTrading {
   fills: ChartFill[]
   /** A price dragged on the chart, onto one the market takes. */
   snap: (price: number) => string
-  /** Why a take profit or stop loss cannot sit there for `long`; null when it can. */
-  check: (leg: Leg, price: string, long: boolean) => string | null
+  /** Why a take profit or stop loss cannot sit there for `long`; null when it can. `fillsAt`: for a spot market order, judged where it fills. */
+  check: (leg: Leg, price: string, long: boolean, fillsAt?: string) => string | null
   /** What the position's take profit or stop loss makes at `price`. */
   result: (leg: Leg, price: string) => LegResult | null
+  /** How much of a spot order's `sure` size each of its levels covers at its price. Absent (perps): all of it. */
+  covers?: (side: 'buy' | 'sell', sure: string, entry: string, legs: Partial<Record<Leg, string>>) => Record<Leg, string | null>
   /** Set the position's take profit, stop loss or both. Absent: not offered here, with `protectNote` saying why. */
   protect?: (legs: Partial<Record<Leg, string>>) => Promise<void>
   protectNote?: string

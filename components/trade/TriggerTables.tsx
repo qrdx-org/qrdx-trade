@@ -34,7 +34,7 @@ export function TriggersTable({ account, kindOf, onlyMarket }: { account: Accoun
   if (!rows.length)
     return (
       <Blank title={`No take profits or stops${onlyMarket ? ' on this market' : ''}`}>
-        {kindOf === 'perp' ? 'Drag TP or SL out of your position on the chart, or add them to an order as you place it.' : 'Drag TP or SL out of your holding on the chart, or add them to a market buy.'}
+        {kindOf === 'perp' ? 'Drag TP or SL out of your position on the chart, or add them to an order as you place it.' : 'Drag TP or SL out of your holding on the chart, or add them to a market order.'}
       </Blank>
     )
   const go = async (key: string, reqs: ExchangeRequest[], label?: string) => {

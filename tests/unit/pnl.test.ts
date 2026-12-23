@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { dec, str } from '../../lib/decimal'
-import { fromHistoryTrade, orientFill, replaySpot, type SpotFill } from '../../lib/server/pnl'
+import { fromHistoryTrade, heldAt, orientFill, replayHeld, replaySpot, type SpotFill } from '../../lib/server/pnl'
 import type { NodeHistoryTrade } from '../../lib/server/node'
 
 const ME = '0xpqme'
@@ -43,6 +43,40 @@ describe('spot PnL replay (signed average cost)', () => {
     expect(str(b.realized)).toBe('1')
     expect(str(b.pos)).toBe('-3')
     expect(str(b.cost)).toBe('-9')
+  })
+})
+
+describe('coins bought and still held', () => {
+  it('shows what was bought after selling coins that were never bought here', () => {
+    // A testnet account: 976 QRDX it was sent sold first, then three buys. The signed replay nets
+    // them to 957.9 short, which hid the holding everywhere.
+    const fills = [fill('sell', '373', '976'), fill('buy', '816.3', '1.3'), fill('buy', '838.5', '1.6'), fill('buy', '953.5', '15.2')]
+    expect(replaySpot(fills).pos < 0n).toBe(true)
+    const h = replayHeld(fills)
+    expect(str(h.size)).toBe('18.1')
+    const held = heldAt(h, dec('1000'))!
+    expect(Number(held.avgCost)).toBeCloseTo((816.3 * 1.3 + 838.5 * 1.6 + 953.5 * 15.2) / 18.1, 9)
+    expect(Number(held.unrealized)).toBeCloseTo(18.1 * 1000 - (816.3 * 1.3 + 838.5 * 1.6 + 953.5 * 15.2), 9)
+    // Buying back is not a loss on the coins bought.
+    expect(held.realized).toBe('0')
+  })
+
+  it('agrees with the signed replay while no more is sold than was bought', () => {
+    const fills = [fill('buy', '2', '10'), fill('buy', '4', '10'), fill('sell', '5', '5')]
+    const [h, b] = [replayHeld(fills), replaySpot(fills)]
+    expect([h.size, h.cost, h.realized]).toEqual([b.pos, b.cost, b.realized])
+  })
+
+  it('ends when they are sold, whatever else is sold with them', () => {
+    const h = replayHeld([fill('buy', '2', '1'), fill('sell', '3', '4')])
+    expect(str(h.realized)).toBe('1')
+    expect(heldAt(h, dec('3'))).toBeNull()
+    // The next buy starts over at its own price.
+    expect(heldAt(replayHeld([fill('buy', '2', '1'), fill('sell', '3', '4'), fill('buy', '7', '2')]), dec('7'))).toMatchObject({ size: '2', avgCost: '7', unrealized: '0' })
+  })
+
+  it('does not call the dust a full sale leaves a holding', () => {
+    expect(heldAt(replayHeld([fill('buy', '900', '0.496556630646021137'), fill('sell', '950', '0.496556630646')]), dec('950'))).toBeNull()
   })
 })
 

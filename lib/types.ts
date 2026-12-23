@@ -476,6 +476,19 @@ export interface PnlMarket {
   avgCost: string | null
   /** The price the open position is marked at (spot: last trade; perps: mark). */
   last: string | null
+  /** Spot: the coins bought here and not sold since; null when none are left, and for perps. */
+  held: PnlHeld | null
+}
+
+/** Coins bought on a spot market and still held. Unlike `position`, sales of coins that were never bought there do not count against them. */
+export interface PnlHeld {
+  size: string
+  /** Average price paid for them. */
+  avgCost: string
+  /** At the market's `last`. */
+  unrealized: string
+  /** What selling coins bought here has made so far. */
+  realized: string
 }
 
 /** One of the account's spot trades, as its market is shown (for the chart's markers). */

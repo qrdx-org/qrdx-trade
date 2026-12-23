@@ -156,7 +156,7 @@ function LegField({ leg, long, price, onChange, entry, size, unit, placeholder, 
   }
   return (
     <div>
-      <div className="grid grid-cols-[1fr_5.25rem] gap-1.5">
+      <div className="grid grid-cols-[minmax(0,1fr)_5.25rem] gap-1.5">
         <Entry small label={leg === 'tp' ? 'Take profit' : 'Stop loss'} value={price} onChange={onChange} unit="" placeholder={placeholder} tone={ok ? (leg === 'tp' ? 'bid' : 'ask') : undefined} />
         <PercentInput label={leg === 'tp' ? 'Gain' : 'Loss'} value={away} onCommit={setPct} />
       </div>
@@ -197,6 +197,7 @@ export function ProtectFields({
   setSl,
   entry,
   size,
+  sizes,
   unit,
   against,
   snap,
@@ -210,6 +211,8 @@ export function ProtectFields({
   setSl: (v: string) => void
   entry: string
   size: string
+  /** What each covers at its price, where that is not all of `size`. */
+  sizes?: { tp: string | null; sl: string | null } | null
   unit: string
   /** What the levels are judged on: "mark", "price". */
   against: string
@@ -220,8 +223,8 @@ export function ProtectFields({
   const [reward, risk] = [Number(tp) && Number(entry) ? Math.abs(Number(tp) - Number(entry)) : 0, Number(sl) && Number(entry) ? Math.abs(Number(sl) - Number(entry)) : 0]
   return (
     <Collapse open={open} className="space-y-2 pt-2.5">
-      <LegField leg="tp" long={long} price={tp} onChange={setTp} entry={entry} size={size} unit={unit} placeholder={long ? `above ${against}` : `below ${against}`} snap={on} />
-      <LegField leg="sl" long={long} price={sl} onChange={setSl} entry={entry} size={size} unit={unit} placeholder={long ? `below ${against}` : `above ${against}`} snap={on} />
+      <LegField leg="tp" long={long} price={tp} onChange={setTp} entry={entry} size={sizes?.tp ?? size} unit={unit} placeholder={long ? `above ${against}` : `below ${against}`} snap={on} />
+      <LegField leg="sl" long={long} price={sl} onChange={setSl} entry={entry} size={sizes?.sl ?? size} unit={unit} placeholder={long ? `below ${against}` : `above ${against}`} snap={on} />
       <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">
         {reward > 0 && risk > 0 ? <span className="num text-foreground">Risks 1 to make {(reward / risk).toFixed(2)}. </span> : null}
         {note ?? 'Drag either line on the chart to move it.'}

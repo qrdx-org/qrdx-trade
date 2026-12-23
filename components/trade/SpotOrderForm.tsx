@@ -1,13 +1,13 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Collapse, Disclosure, Shimmer } from '@/components/motion'
 import { Entry, KindTabs, Line, ProtectFields, Quick, Said, ShareSlider, SideSwitch, Submit, Summary, Term, TifPicker, type Tif } from '@/components/trade/ticket/parts'
 import { useTicket, useTicketPatches, type OrderKind, type OrderSide } from '@/components/trade/ticket/store'
 import { S, dec, div, isAmount, lessSlippage, mul, round, str } from '@/lib/decimal'
-import { perpTriggerKind, protectiveLegError, spotLimitParams, spotProtect, spotTriggerParams, twapPlan } from '@/lib/orders'
+import { fillsAbout, legSizes, perpTriggerKind, protectiveLegError, spotBuyBack, spotLimitParams, spotProtect, spotTriggerParams, spotWhose, twapPlan } from '@/lib/orders'
 import { rememberTarget } from '@/lib/oco'
-import { spendable } from '@/lib/reserve'
+import { orderFunds, spendable } from '@/lib/reserve'
 import { useFeatures } from '@/lib/hooks/useFeatures'
 import { fixed, percent, price as fmtPrice, size as fmtSize } from '@/lib/format'
 import { useApi, useDebounced } from '@/lib/hooks/useApi'
@@ -36,6 +36,10 @@ export function SpotOrderForm({ market, book, account }: { market: SpotMarket; b
   const [withTpSl, setWithTpSl] = useState(false)
   const [tp, setTp] = useState('')
   const [sl, setSl] = useState('')
+  // A take profit or stop loss made this limit order a market one; the limit is kept to go back to.
+  const [turned, setTurned] = useState(false)
+  // A resting limit this market order takes the place of, and what the form held before.
+  const [replacing, setReplacing] = useState<{ id: string; was: { side: OrderSide; kind: OrderKind; amountIn: string; tp: string; sl: string; withTpSl: boolean } } | null>(null)
   const [trigger, setTrigger] = useState('')
   // A stop's limit (empty: a market order when it fires); apart from the limit price, which the book seeds.
   const [stopLimit, setStopLimit] = useState('')
@@ -54,21 +58,85 @@ export function SpotOrderForm({ market, book, account }: { market: SpotMarket; b
   const ref = Number(near ?? 1)
   const places = Math.min(12, decimalsFor(ref))
 
+  // Spot triggers judge the pair's last order-book trade.
+  const last = market.last ?? book?.mid ?? null
+  const about = fillsAbout(market, side) ?? last
+  /**
+   * Whether a resting order can hold its own way out: the node lets a buy of its pair's first token
+   * do that (it then holds exactly what it bought), so not a sale, nor a buy on an inverted pair.
+   * Everywhere else only a market order carries them, in one batch with itself.
+   */
+  const limitCarries = (s: OrderSide) => s === 'buy' && !market.inverted
+
+  /** Fill at market instead, for the same size: a buy spends what the limit would have, or less if the price is lower now. */
+  const toMarket = (s: OrderSide) => {
+    setKind('market')
+    setTurned(true)
+    if (kind !== 'limit' || !isAmount(size) || dec(size) <= 0n) return
+    if (s === 'sell') return setAmountIn(size)
+    if (sizeIn === 'quote') return setAmountIn(sizeText)
+    const each = about && (!isAmount(price) || dec(about) < dec(price)) ? about : price
+    if (isAmount(each)) setAmountIn(round(S.mul(size, each), Math.min(6, quote.decimals), 'down'))
+  }
+
+  /** The other side, whose take profit and stop loss would sit the wrong way round. */
+  const turnSide = (s: OrderSide) => {
+    if (s === side) return
+    // A market order's amount is in what it spends: the same trade the other way, not the same number of the other coin.
+    if ((kind === 'market' || kind === 'twap') && isAmount(amountIn) && dec(amountIn) > 0n) setAmountIn(about ? round(s === 'sell' ? S.div(amountIn, about) : S.mul(amountIn, about), Math.min(6, (s === 'sell' ? base : quote).decimals), 'down') : '')
+    setSide(s)
+    setTp('')
+    setSl('')
+    setWithTpSl(false)
+    setTurned(false)
+    setReplacing(null)
+  }
+
+  /** Leave the resting limit alone, and the form as it was. */
+  const keepLimit = () => {
+    if (!replacing) return
+    const { was } = replacing
+    setSide(was.side)
+    setKind(was.kind)
+    setAmountIn(was.amountIn)
+    setTp(was.tp)
+    setSl(was.sl)
+    setWithTpSl(was.withTpSl)
+    setReplacing(null)
+    setMsg(null)
+  }
+
   useTicketPatches((p) => {
-    if (p.side) setSide(p.side)
-    if (p.kind) setKind(p.kind)
-    if (p.price !== undefined) {
-      setPrice(round(p.price, 12))
-      if (!p.kind) setKind('limit')
-    }
-    if (p.trigger !== undefined) {
-      setTrigger(p.trigger)
-      if (!p.kind) setKind('stop')
-    }
+    if (p.replaces === '') return keepLimit()
+    const to = p.side ?? side
+    const newly = !!p.replaces && p.replaces !== replacing?.id
+    if (p.side) turnSide(p.side)
+    if (p.price !== undefined) setPrice(round(p.price, 12))
+    if (p.trigger !== undefined) setTrigger(p.trigger)
     if (p.size !== undefined) (setSizeIn('base'), setSizeText(p.size))
-    if (p.tp !== undefined) setTp(p.tp)
-    if (p.sl !== undefined) setSl(p.sl)
-    if (p.tp || p.sl) setWithTpSl(true)
+    if (p.tp !== undefined || p.sl !== undefined) {
+      const now = withTpSl && to === side && !newly ? { tp, sl } : { tp: '', sl: '' }
+      const next = { tp: p.tp ?? now.tp, sl: p.sl ?? now.sl }
+      setTp(next.tp)
+      setSl(next.sl)
+      setWithTpSl(!!(next.tp || next.sl))
+    }
+    const asked = p.kind ?? (p.price !== undefined ? 'limit' : p.trigger !== undefined ? 'stop' : kind)
+    if (newly) {
+      setReplacing({ id: p.replaces!, was: replacing?.was ?? { side, kind, amountIn, tp, sl, withTpSl } })
+      setAmountIn(p.spend ?? '')
+      setTurned(false)
+      setKind('market')
+    }
+    // With a take profit or stop loss it goes as a market order: asked for by dragging one, or because its limit could not carry them.
+    else if ((p.tp || p.sl) && ((asked === 'market' && kind === 'limit') || (asked === 'limit' && !limitCarries(to)))) toMarket(to)
+    else {
+      setKind(asked)
+      if (asked !== 'market') {
+        setTurned(false)
+        setReplacing(null)
+      }
+    }
     setMsg(null)
   })
 
@@ -79,6 +147,9 @@ export function SpotOrderForm({ market, book, account }: { market: SpotMarket; b
     setAmountIn('')
     setTp('')
     setSl('')
+    setWithTpSl(false)
+    setTurned(false)
+    setReplacing(null)
     setTrigger('')
     setMsg(null)
   }, [market.id])
@@ -90,7 +161,15 @@ export function SpotOrderForm({ market, book, account }: { market: SpotMarket; b
   // QRDX less the fee reserve the network keeps in every account (lib/reserve.ts).
   const availQuote = spendable(balanceOf(quote.address), quote.address, costs.feeReserveQrdx)
   const availBase = spendable(balanceOf(base.address), base.address, costs.feeReserveQrdx)
-  const avail = side === 'buy' ? availQuote : availBase
+  // What a resting order being replaced holds comes free in the same step.
+  const replaced = (replacing && account?.spotOrders.find((o) => o.orderId === replacing.id)) || null
+  const gone = !!replacing && !!account && !replaced
+  useEffect(() => {
+    // It filled or was cancelled meanwhile: there is nothing left to replace.
+    if (gone) setReplacing(null)
+  }, [gone])
+  const free = side === 'buy' ? availQuote : availBase
+  const avail = replaced && kind === 'market' ? S.add(free, orderFunds(replaced, side === 'buy' ? quote.decimals : base.decimals)) : free
   const availSym = side === 'buy' ? quote.symbol : base.symbol
 
   // ── The size, in the base ──
@@ -114,23 +193,35 @@ export function SpotOrderForm({ market, book, account }: { market: SpotMarket; b
       ? `${apiBase}/quote?from=${side === 'buy' ? quote.segment : base.segment}&to=${side === 'buy' ? base.segment : quote.segment}` + `&amount=${swapIn}&venue=auto${w.tradingAccount ? `&sender=${w.tradingAccount}` : ''}`
       : null
   const q = useApi<SwapQuote>(quotePath, 10_000)
-  const quoted = q.data && swapIn === amountIn ? q.data : null
-  // Market-order figures, oriented to the market.
-  const avgPrice = q.data && dec(q.data.amountOut) > 0n ? (side === 'buy' ? q.data.executionPrice : S.div(q.data.amountOut, q.data.amountIn)) : null
-  const least = quoted && Number(slippage) > 0 ? lessSlippage(quoted.amountOut, Number(slippage)) : null
-
-  // Spot triggers judge the pair's last order-book trade.
-  const last = market.last ?? book?.mid ?? null
+  // Only an answer for this side: for a moment after switching, the last one is still for the other.
+  const answer = q.data?.from.segment === (side === 'buy' ? quote : base).segment ? q.data : null
+  const quoted = answer && swapIn === amountIn ? answer : null
+  // Market-order figures, oriented to the market. The node writes its price in some 80 digits; 18 is what a price holds here.
+  const avgPrice = answer && dec(answer.amountOut) > 0n ? (side === 'buy' ? str(dec(answer.executionPrice)) : S.div(answer.amountOut, answer.amountIn)) : null
+  const slip = Number(slippage)
+  const slipOk = slip > 0 && slip <= 50
+  const least = quoted && slipOk ? lessSlippage(quoted.amountOut, slip) : null
+  // While the next quote is on its way the last one's price stands in, so nothing drawn from it comes and goes as the amount is typed.
+  const standing = useRef<{ of: string; price: string } | null>(null)
+  const quoteOf = `${market.id}:${side}`
+  if (avgPrice) standing.current = { of: quoteOf, price: avgPrice }
+  const fillPrice = avgPrice ?? (quotePath && standing.current?.of === quoteOf ? standing.current.price : about) ?? ''
   const stopKind = kind === 'stop' && last && isAmount(trigger) && dec(trigger) > 0n ? (perpTriggerKind(side, trigger, last) === 'sl' ? 'stop_loss' : 'take_profit') : null
   const resting = kind === 'limit' && (tif === 'gtc' || tif === 'alo')
   /**
-   * A buy's own way out. A resting buy carries it when the node's pair is the same way round (it then
-   * holds exactly what the buy bought). A market buy is sent with it in one batch on any pair: the swap
-   * and a sell trigger on the least the swap may return, both or neither.
+   * An order's own way out: a buy sells again at them, a sale buys back. A market order goes with it
+   * in one batch on any pair, the swap and a trigger on the least the swap may return, both or neither.
    */
-  const canAttach = trading && side === 'buy' && ((kind === 'limit' && !market.inverted) || kind === 'market')
-  const attach = canAttach && withTpSl
-  const entry = kind === 'market' ? (avgPrice ?? last ?? '') : at
+  const canProtect = trading && (kind === 'limit' || kind === 'market')
+  const attach = canProtect && withTpSl && (kind === 'market' || limitCarries(side))
+  const entry = kind === 'market' ? fillPrice : at
+
+  // A market order's size in the base: what the quote says, or about that until there is one.
+  const typed = isAmount(amountIn) && dec(amountIn) > 0n && isAmount(entry) && dec(entry) > 0n
+  const fills = kind !== 'market' ? size : side === 'sell' ? amountIn : (quoted?.amountOut ?? (typed ? S.div(amountIn, entry) : ''))
+  // …and the part of it the slippage allowed leaves for a take profit or stop loss to cover.
+  const sure = kind === 'market' && isAmount(fills) && slipOk ? lessSlippage(fills, slip) : fills
+  const covers = attach && isAmount(sure) && isAmount(entry) ? legSizes(market, side, sure, entry, { tp: isAmount(tp) && dec(tp) > 0n ? tp : null, sl: isAmount(sl) && dec(sl) > 0n ? sl : null }) : null
 
   const problem = (() => {
     if (market.status === 'node_unavailable') return 'Waiting for the QRDX node'
@@ -158,7 +249,7 @@ export function SpotOrderForm({ market, book, account }: { market: SpotMarket; b
       for (const [leg, p] of [['tp', tp], ['sl', sl]] as const) {
         if (!p) continue
         if (!isAmount(p) || dec(p) <= 0n) return `Enter a ${leg === 'tp' ? 'take profit' : 'stop loss'} price`
-        const e = protectiveLegError(true, leg, p, against, what)
+        const e = protectiveLegError(side === 'buy', leg, p, against, what, spotWhose(side))
         if (e) return e
       }
       return null
@@ -176,9 +267,9 @@ export function SpotOrderForm({ market, book, account }: { market: SpotMarket; b
     if (w.trader && account && dec(amountIn) > dec(avail)) return `Not enough ${availSym}`
     if (q.error) return q.error.message
     if (!quoted) return QUOTING
-    const slip = Number(slippage)
-    if (!(slip > 0 && slip <= 50)) return 'Slippage must be between 0 and 50%'
-    return last ? legs(last, 'the last price') : null
+    if (!slipOk) return 'Slippage must be between 0 and 50%'
+    // The swap makes its own price the pair's last one before the node looks at the levels sent with it.
+    return legs(fillPrice, 'the price it fills at')
   })()
 
   // ── The share of what is available ──
@@ -196,7 +287,6 @@ export function SpotOrderForm({ market, book, account }: { market: SpotMarket; b
 
   // ── What the chart shows of it ──
   const { publish } = ticket
-  const draftSize = kind === 'market' ? (side === 'buy' ? (quoted?.amountOut ?? '') : amountIn) : kind === 'twap' ? '' : size
   const draftEntry = kind === 'stop' ? trigger : entry
   useEffect(() => {
     publish(
@@ -205,22 +295,26 @@ export function SpotOrderForm({ market, book, account }: { market: SpotMarket; b
         : {
             side,
             kind,
-            size: isAmount(draftSize) ? draftSize : '',
+            size: isAmount(fills) ? fills : '',
             entry: isAmount(draftEntry) ? draftEntry : '',
             field: kind === 'limit' ? 'price' : kind === 'stop' ? 'trigger' : null,
             tp: attach && isAmount(tp) ? tp : '',
             sl: attach && isAmount(sl) ? sl : '',
-            protects: canAttach,
+            protects: !canProtect ? null : kind === 'limit' ? 'market' : 'order',
+            sure: isAmount(sure) ? sure : '',
+            now: isAmount(fillPrice) ? fillPrice : '',
+            replaces: replaced?.orderId,
           }
     )
-  }, [publish, side, kind, draftSize, draftEntry, attach, canAttach, tp, sl])
+  }, [publish, side, kind, fills, sure, fillPrice, replaced?.orderId, draftEntry, attach, canProtect, tp, sl])
   useEffect(() => () => publish(null), [publish])
 
   const submit = async () => {
     if (problem) return
     setBusy(true)
     setMsg(null)
-    const legText = (['tp', 'sl'] as const).filter((k) => attach && (k === 'tp' ? tp : sl)).map((k) => `${k.toUpperCase()} ${k === 'tp' ? tp : sl}`).join(' / ')
+    const legs = attach ? { ...(tp ? { tp } : {}), ...(sl ? { sl } : {}) } : {}
+    const legText = `${side === 'sell' ? 'buy back at ' : ''}${Object.entries(legs).map(([k, v]) => `${k.toUpperCase()} ${v}`).join(' / ')}`
     try {
       if (kind === 'twap') {
         const [tin, tout] = side === 'buy' ? [quote, base] : [base, quote]
@@ -250,7 +344,7 @@ export function SpotOrderForm({ market, book, account }: { market: SpotMarket; b
             ...(attach && tp ? { tp: { trigger_price: tp } } : {}),
             ...(attach && sl ? { sl: { trigger_price: sl } } : {}),
           },
-          label: `${side === 'buy' ? 'Buy' : 'Sell'} ${size} ${base.symbol} @ ${price} ${quote.symbol}${legText ? ` · ${legText}` : ''}`,
+          label: `${side === 'buy' ? 'Buy' : 'Sell'} ${size} ${base.symbol} @ ${price} ${quote.symbol}${attach ? ` · ${legText}` : ''}`,
           market: market.id,
         })
       } else {
@@ -269,19 +363,27 @@ export function SpotOrderForm({ market, book, account }: { market: SpotMarket; b
             deadline: Math.floor(Date.now() / 1000) + 10 * 60,
           },
         }
-        const label = `Market ${side} · ${amountIn} ${tin.symbol} → ≥ ${round(least!, 8)} ${tout.symbol}`
+        const label = `Market ${side} · ${amountIn} ${tin.symbol} → ≥ ${round(least!, 8)} ${tout.symbol}${attach ? ` · ${legText}` : ''}${replaced ? ` · in place of the limit at ${fmtPrice(replaced.price)}` : ''}`
+        // The limit it replaces first: its funds are what this spends.
+        const ops: { op: string; params: Record<string, unknown> }[] = [...(replaced ? [{ op: 'CANCEL_ORDER', params: { order_id: replaced.orderId, pair: replaced.pair } }] : []), swap]
         if (attach) {
-          const guarded = round(least!, Math.min(12, base.decimals), 'down')
-          const { params } = spotProtect(market, guarded, { ...(tp ? { tp } : {}), ...(sl ? { sl } : {}) })
-          await w.sendExchangeBatch({ ops: [swap, { op: 'PLACE_ORDER', params }], label: `${label} · ${legText}`, market: market.id })
-          if (tp && sl) rememberTarget(market.path, sl, tp)
-        } else await w.sendExchange({ ...swap, label, market: market.id })
+          // Over the least the swap may return, so it is there to lock whatever the price does meanwhile.
+          const guarded = round(least!, Math.min(12, tout.decimals), 'down')
+          const { params } = side === 'buy' ? spotProtect(market, guarded, legs) : spotBuyBack(market, guarded, legs)
+          ops.push({ op: 'PLACE_ORDER', params })
+        }
+        if (ops.length > 1) await w.sendExchangeBatch({ ops, label, market: market.id })
+        else await w.sendExchange({ ...swap, label, market: market.id })
+        if (attach && tp && sl) rememberTarget(market.path, sl, tp)
       }
       setMsg({ ok: true, text: kind === 'market' ? 'Submitted. It fills in the next block.' : 'Submitted. It is on the chart once a block takes it.' })
       setSizeText('')
       setAmountIn('')
       setTp('')
       setSl('')
+      setWithTpSl(false)
+      setTurned(false)
+      setReplacing(null)
     } catch (e) {
       setMsg({ ok: false, text: (e as Error).message })
     } finally {
@@ -297,8 +399,28 @@ export function SpotOrderForm({ market, book, account }: { market: SpotMarket; b
 
   return (
     <div className="flex flex-1 flex-col gap-3 p-4">
-      <SideSwitch value={side} onChange={(s) => (setSide(s), setMsg(null))} verbs={VERBS} />
-      <KindTabs value={kind} onChange={(k) => (setKind(k), setMsg(null))} kinds={trading ? ['limit', 'market', 'stop', 'twap'] : ['limit', 'market']} />
+      <SideSwitch value={side} onChange={(s) => (turnSide(s), setMsg(null))} verbs={VERBS} />
+      <div>
+        <KindTabs value={kind} onChange={(k) => (setKind(k), setTurned(false), setReplacing(null), setMsg(null))} kinds={trading ? ['limit', 'market', 'stop', 'twap'] : ['limit', 'market']} />
+        <Collapse open={turned && kind === 'market'}>
+          <p role="status" className="flex items-baseline justify-between gap-3 px-1 pt-2 text-[11px] leading-relaxed text-muted-foreground">
+            <span>Now a market order, so your take profit and stop loss go with it.</span>
+            <button type="button" onClick={() => (setKind('limit'), setTurned(false), setTp(''), setSl(''), setWithTpSl(false), setMsg(null))} className="press shrink-0 font-medium text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">
+              Back to limit
+            </button>
+          </p>
+        </Collapse>
+        <Collapse open={!!replaced && kind === 'market'}>
+          <p role="status" className="flex items-baseline justify-between gap-3 px-1 pt-2 text-[11px] leading-relaxed text-muted-foreground">
+            <span>
+              Replaces your limit {side} of {fmtSize(replaced?.remaining)} {base.symbol} at {fmtPrice(replaced?.price ?? null)}, cancelled in the same step.
+            </span>
+            <button type="button" onClick={keepLimit} className="press shrink-0 font-medium text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">
+              Keep the limit
+            </button>
+          </p>
+        </Collapse>
+      </div>
 
       <div className="flex justify-between text-xs">
         <span className="text-muted-foreground">Available</span>
@@ -341,26 +463,41 @@ export function SpotOrderForm({ market, book, account }: { market: SpotMarket; b
 
       <ShareSlider percent={share} onChange={setShare} disabled={!w.trader || dec(avail) === 0n} side={side} />
 
-      {canAttach && (
+      {canProtect && (
         <div>
-          <Check checked={withTpSl} onChange={setWithTpSl} label="Take profit / Stop loss" title="The first of the two to fire cancels the other" />
+          <Check
+            checked={attach}
+            onChange={(on) => {
+              if (on && kind === 'limit' && !limitCarries(side)) toMarket(side)
+              setWithTpSl(on)
+            }}
+            label="Take profit / Stop loss"
+            title="The first of the two to fire cancels the other"
+          />
+          {kind === 'limit' && !attach && (
+            <p className="mt-1.5 px-1 text-[11px] leading-relaxed text-muted-foreground">{limitCarries(side) ? 'Dragging TP or SL on the chart makes this a market order.' : 'Drag TP or SL on the chart, or tick this, and it becomes a market order that carries them.'}</p>
+          )}
           <ProtectFields
             open={attach}
-            long
+            long={side === 'buy'}
             tp={tp}
             sl={sl}
             setTp={setTp}
             setSl={setSl}
             entry={entry}
-            size={kind === 'market' ? (least ?? '') : size}
+            size={isAmount(sure) ? sure : ''}
+            sizes={covers}
             unit={quote.symbol}
             against="price"
-            note={kind === 'market' ? 'Sent with the buy in one step: both happen or neither. Drag the lines on the chart to move them.' : undefined}
+            note={
+              kind === 'limit'
+                ? 'They wait until it fills. Moving one on the chart makes this a market order.'
+                : side === 'sell'
+                  ? `Buys back with the ${quote.symbol} this sale brings: lower at the take profit, or higher at the stop loss. Sent in one step with it.`
+                  : 'Sent with the buy in one step: both happen or neither. Drag the lines on the chart to move them.'
+            }
           />
         </div>
-      )}
-      {trading && side === 'buy' && kind === 'limit' && market.inverted && (
-        <p className="text-[11px] leading-relaxed text-muted-foreground">Once it fills, drag a take profit and stop loss out of your holding on the chart. A market buy can carry them from the start.</p>
       )}
 
       {trading && kind === 'limit' && (
@@ -387,10 +524,10 @@ export function SpotOrderForm({ market, book, account }: { market: SpotMarket; b
             <Line k="Avg. price" v={avgPrice ? `${fmtPrice(avgPrice, ref)} ${quote.symbol}` : '—'} />
             <Line
               k="Price impact"
-              v={q.data?.priceImpact ? percent(String(Number(q.data.priceImpact) * 100), false) : q.data ? 'n/a (book)' : '—'}
-              tone={Number(q.data?.priceImpact ?? 0) > 0.03 ? 'text-warn' : undefined}
+              v={answer?.priceImpact ? percent(String(Number(answer.priceImpact) * 100), false) : answer ? 'n/a (book)' : '—'}
+              tone={Number(answer?.priceImpact ?? 0) > 0.03 ? 'text-warn' : undefined}
             />
-            <Line k="Route and fee" v={q.data ? `${q.data.venue === 'clob' ? 'Order book' : 'Pool'} · ${fmtSize(q.data.fee)} ${side === 'buy' ? quote.symbol : base.symbol}` : '—'} />
+            <Line k="Route and fee" v={answer ? `${answer.venue === 'clob' ? 'Order book' : 'Pool'} · ${fmtSize(answer.fee)} ${side === 'buy' ? quote.symbol : base.symbol}` : '—'} />
             <div className="flex items-center justify-between">
               <Term text="If the price moves further than this before your order lands, nothing happens">
                 <span className="text-muted-foreground">Max slippage</span>

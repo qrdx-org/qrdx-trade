@@ -115,7 +115,7 @@ function Spot({ m, api, book, trades, pair }: { m: SpotMarket; api: string; book
   const stops = (account?.triggers ?? []).filter((t) => t.kindOf === 'spot')
   const twaps = (account?.twaps ?? []).filter((t) => !t.perp)
   const own: AccountTab[] = [
-    { id: 'holdings', label: 'Holdings', count: pnl?.markets.filter((x) => x.kind === 'spot' && Number(x.position) > 0).length, render: () => <HoldingsTable pnl={pnl} path={m.path} position={trading?.position ?? null} unit={m.quote.symbol} /> },
+    { id: 'holdings', label: 'Holdings', count: pnl?.markets.filter((x) => x.held).length, render: () => <HoldingsTable pnl={pnl} path={m.path} position={trading?.position ?? null} unit={m.quote.symbol} /> },
     { id: 'orders', label: 'Open orders', count: account?.spotOrders.length, render: () => <SpotOrdersTable account={account} /> },
     // Only on a node with trigger orders and TWAPs (null otherwise).
     ...(account?.triggers ? [{ id: 'triggers', label: 'TP / SL', count: stops.length, render: () => <TriggersTable account={account} kindOf="spot" /> }] : []),

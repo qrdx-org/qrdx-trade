@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { layoutLabels, moveAt, pnlAt, signedMoney, signedPercent, tidyPrice, withoutSpikes } from '@/lib/chart/levels'
-import { protectiveLegError, spotProtect, spotTriggerParams } from '@/lib/orders'
+import { fillsAbout, legSizes, protectiveLegError, spotBuyBack, spotProtect, spotTriggerParams, spotWhose } from '@/lib/orders'
+import { orderFunds } from '@/lib/reserve'
 import { dec, mul } from '@/lib/decimal'
 import type { ApiAsset } from '@/lib/types'
 
@@ -88,6 +89,75 @@ describe('protecting a spot holding', () => {
 
   it('names what the level is judged against', () => {
     expect(protectiveLegError(true, 'sl', '110', '100', 'the last price')).toBe('A long\'s stop loss goes below the last price.')
+  })
+})
+
+describe('buying back after a spot sale', () => {
+  /** What the node locks: a sell's amount, or a buy's at the highest price any leg may pay. */
+  const locks = (p: Record<string, unknown>) => {
+    if (p.side === 'sell') return dec(String(p.amount))
+    const leg = (trigger: unknown, limit: unknown) => (limit ? dec(String(limit)) : mul(dec(String(trigger)), dec('1.1')))
+    const prices = [leg(p.trigger_price, p.price), ...(p.tp_price ? [leg(p.tp_price, p.tp_limit)] : [])]
+    return mul(dec(String(p.amount)), prices.reduce((a, b) => (a > b ? a : b)))
+  }
+
+  it('is one order that buys: lower at the take profit, higher at the stop', () => {
+    const { params } = spotBuyBack(straight, '4000', { tp: '1600', sl: '2200' })
+    expect(params).toMatchObject({ pair: `${ETH}:${USDC}`, side: 'buy', order_type: 'oco', trigger_price: '2200', tp_price: '1600', tp_limit: '1600' })
+    expect(spotBuyBack(straight, '4000', { tp: '1600' }).params).toMatchObject({ order_type: 'take_profit', trigger_price: '1600', price: '1600', amount: '2.5' })
+    expect(spotBuyBack(straight, '4000', { sl: '2200' }).params).not.toHaveProperty('price')
+    expect(() => spotBuyBack(straight, '4000', {})).toThrow()
+  })
+
+  it('locks what the sale brings and never more', () => {
+    for (const legs of [{ tp: '1600' }, { sl: '2200' }, { tp: '1600', sl: '2200' }, { tp: '3.33', sl: '1000.7' }]) {
+      for (const m of [straight, turned]) {
+        const { params } = spotBuyBack(m, '4000', legs)
+        expect(locks(params) <= dec('4000')).toBe(true)
+        expect(locks(params) > dec('3999.9999')).toBe(true)
+      }
+    }
+  })
+
+  it('sells the quote token on an inverted pair, at the inverse prices', () => {
+    const { params } = spotBuyBack(turned, '4000', { tp: '1600', sl: '2000' })
+    expect(params).toEqual({ pair: `${USDC}:${ETH}`, side: 'sell', order_type: 'oco', amount: '4000', trigger_price: '0.0005', tp_price: '0.000625', tp_limit: '0.000625' })
+    // On the node's side a sell's take profit sits above its stop, as it must.
+    expect(Number(params.tp_price) > Number(params.trigger_price)).toBe(true)
+  })
+
+  it('says how much of the order each level covers', () => {
+    expect(legSizes(turned, 'sell', '2', '2000', { tp: '1600', sl: '2200' })).toEqual({ tp: '2', sl: '2' })
+    // The same way round, the stop's lock allows for 10 % through it.
+    expect(Number(legSizes(straight, 'sell', '2', '2000', { sl: '2200' }).sl)).toBeCloseTo(2 / 1.1, 9)
+    expect(legSizes(straight, 'buy', '2', '2000', { sl: '1800' })).toEqual({ tp: null, sl: '2' })
+    expect(Number(legSizes(turned, 'buy', '2', '2000', { tp: '2500', sl: '1800' }).tp)).toBeCloseTo((2 / 1.1) * (1800 / 2500), 9)
+    expect(legSizes(turned, 'sell', '0', '2000', { tp: '1600' })).toEqual({ tp: null, sl: null })
+  })
+
+  it('goes the other way round the price than a buy’s', () => {
+    expect(protectiveLegError(false, 'tp', '90', '100', 'the last price', spotWhose('sell'))).toBeNull()
+    expect(protectiveLegError(false, 'tp', '110', '100', 'the last price', spotWhose('sell'))).toBe('A sale\'s take profit goes below the last price.')
+  })
+})
+
+describe('a resting limit made a market order', () => {
+  it('has what the limit held to spend, and not a digit more', () => {
+    expect(orderFunds({ side: 'buy', price: '935.56999999999924071', remaining: '37.248859091247474908' })).toBe('34848.915099')
+    expect(orderFunds({ side: 'sell', price: '1100', remaining: '0.5' })).toBe('0.5')
+    expect(orderFunds({ side: 'sell', price: '1100', remaining: '12.3456789' }, 2)).toBe('12.34')
+  })
+})
+
+describe('about what a market order fills at', () => {
+  const pool = (price: string, more = {}) => ({ poolId: 'p', feeTier: 3000, feeRate: '0.003', tickSpacing: 60, price, liquidity: '5', positions: 1, paused: false, token0: ETH, token1: USDC, holderAddress: null, ...more })
+  it('is the better of the pools, with their fee, and the book', () => {
+    const m = { pools: [pool('1000'), pool('900', { paused: true }), pool('800', { liquidity: '0' })], bestBid: '990', bestAsk: null } as unknown as Parameters<typeof fillsAbout>[0]
+    expect(Number(fillsAbout(m, 'buy'))).toBeCloseTo(1000 / 0.997, 9)
+    expect(fillsAbout(m, 'sell')).toBe('997')
+    expect(fillsAbout({ ...m, bestAsk: '1001', bestBid: '999' }, 'buy')).toBe('1001')
+    expect(fillsAbout({ ...m, bestAsk: '1001', bestBid: '999' }, 'sell')).toBe('999')
+    expect(fillsAbout({ ...m, pools: [], bestBid: null }, 'buy')).toBeNull()
   })
 })
 
