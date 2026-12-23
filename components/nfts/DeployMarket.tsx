@@ -1,9 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { Rocket } from 'lucide-react'
+import { SendError, TextField } from '@/components/earn/bits'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { MARKET_ARTIFACT } from '@/lib/nft-market'
 import { pqGas, waitForReceipt } from '@/lib/nft-client'
 import { useNet, useWallet } from '@/lib/wallet/WalletContext'
@@ -55,37 +54,38 @@ export function DeployMarket({ onDeployed }: { onDeployed: () => void }) {
   }
 
   return (
-    <div className="rounded-xl border border-dashed p-4 text-sm">
-      <p className="font-medium">Trading is not open on {network.name} yet</p>
-      <p className="mt-1 text-xs text-muted-foreground">
-        Collections and NFTs are listed below, read from the chain. Listing and buying go through the market contract (contracts/QRDXNFTMarket.sol), which this network does
-        not have{slot === 'test' ? ' since its reset' : ''}.
+    <div className="rounded-2xl border border-dashed p-5 sm:p-7">
+      <h2 className="text-[1.3rem] font-medium tracking-[-0.03em]">{state.address ? 'Trading is open' : `Trading is not open on ${network.name} yet`}</h2>
+      <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+        {state.address ? (
+          <>
+            The market is <span className="break-all font-mono text-xs text-foreground">{state.address}</span>. Everyone can list and buy now.
+          </>
+        ) : (
+          <>You can look at everything below. Buying and selling need the market contract, which this network does not have{slot === 'test' ? ' since it was reset' : ''}.</>
+        )}
       </p>
       {slot === 'test' && !state.address && (
-        <div className="mt-3 space-y-3">
+        <div className="mt-6 grid grid-cols-1 gap-6 md:grid-cols-2">
           <div>
-            <Button size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal py-1.5 text-left" onClick={deploy} disabled={!!state.busy || !w.trader || !w.rightNetwork}>
-              <Rocket className="mr-1.5 h-4 w-4 shrink-0" /> {state.busy === 'deploy' ? 'Deploying…' : 'Deploy the market contract from your account'}
+            <p className="text-[15px] font-medium tracking-tight">Open it yourself</p>
+            <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">One transaction, about 700,000 gas. The contract has no owner and no settings, so any copy is as good as another.</p>
+            <Button className="mt-4 h-11 px-6" onClick={deploy} disabled={!!state.busy || !w.trader || !w.rightNetwork}>
+              {state.busy === 'deploy' ? 'Deploying…' : w.trader ? 'Deploy the market' : 'Connect a wallet to deploy it'}
             </Button>
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              One EVM transaction of about 700,000 gas, signed by your quantum-safe account. The contract has no owner or settings; once its code checks out on chain,
-              trading opens here for everyone.
-            </p>
           </div>
-          <div className="flex gap-2">
-            <Input value={existing} onChange={(e) => setExisting(e.target.value)} placeholder="Or the address of one already deployed (0x…)" className="h-8 font-mono text-xs" />
-            <Button size="sm" variant="outline" className="h-8" disabled={!!state.busy || !/^0x[0-9a-fA-F]{40}$/.test(existing.trim())} onClick={() => void registerExisting()}>
-              {state.busy === 'existing' ? 'Checking…' : 'Use it'}
-            </Button>
+          <div>
+            <p className="text-[15px] font-medium tracking-tight">Or point to one that exists</p>
+            <div className="mt-3 space-y-3">
+              <TextField mono id="market-address" label="Its address" value={existing} onChange={setExisting} placeholder="0x…" note="Its code is checked on the chain first." />
+              <Button variant="outline" className="h-11 px-6" disabled={!!state.busy || !/^0x[0-9a-fA-F]{40}$/.test(existing.trim())} onClick={() => void registerExisting()}>
+                {state.busy === 'existing' ? 'Checking…' : 'Use it'}
+              </Button>
+            </div>
           </div>
         </div>
       )}
-      {state.address && (
-        <p className="mt-3 rounded-lg bg-foreground/[0.04] p-3 text-xs">
-          The market is <span className="font-mono">{state.address}</span>: trading is open.
-        </p>
-      )}
-      {state.error && <p className="mt-2 text-xs text-ask">{state.error}</p>}
+      <SendError text={state.error ?? null} />
     </div>
   )
 }

@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { ChevronDown } from 'lucide-react'
-import { Chip, Line, PANEL, showPrice, typedAmount } from '@/components/earn/bits'
+import { Chip, Choice, Line, PANEL, Part, showPrice, typedAmount } from '@/components/earn/bits'
 import { PageHeader, WRAP } from '@/components/motion'
 import { Button } from '@/components/ui/button'
 import { TokenPicker } from '@/components/swap/SwapCard'
@@ -264,26 +264,3 @@ export function CreatePool() {
 }
 
 const FOR: Record<number, string> = { 100: 'Two dollars', 500: 'Pairs that move together', 3000: 'Most pairs', 10000: 'New or rare coins' }
-
-function Part({ n, title, text, children }: { n: number; title: string; text: string; children: React.ReactNode }) {
-  return (
-    <section>
-      <div className="flex gap-4">
-        <span className="num mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full border border-foreground/20 text-[13px]">{n}</span>
-        <div>
-          <h2 className="text-[1.3rem] font-medium leading-tight tracking-[-0.03em]">{title}</h2>
-          <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-muted-foreground">{text}</p>
-        </div>
-      </div>
-      <div className="mt-6 sm:pl-11">{children}</div>
-    </section>
-  )
-}
-
-function Choice({ on, onPick, disabled, children }: { on: boolean; onPick: () => void; disabled?: boolean; children: React.ReactNode }) {
-  return (
-    <button type="button" role="radio" aria-checked={on} disabled={disabled} onClick={onPick} className={cn('press flex flex-col items-start justify-start rounded-2xl border bg-card p-4 text-left transition-[border-color,box-shadow] duration-300 disabled:opacity-45', on ? 'border-foreground shadow-[inset_0_0_0_1px_hsl(var(--foreground))]' : 'hover:border-foreground/30')}>
-      {children}
-    </button>
-  )
-}

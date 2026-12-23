@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { blake2b } from '@noble/hashes/blake2.js'
-import { canonicalInitialPrice, decimalString, deployParams, deriveTokenAddress, extensionParams, launchCurve, PLAIN_TOKEN, untradableReason, validateExtensions, validateLaunch, type TokenExtensions } from '@/lib/launch'
+import { canonicalInitialPrice, curveBuy, curveOf, curvePrice, curveRaised, curveSold, decimalString, deployParams, deriveTokenAddress, extensionParams, launchCurve, PLAIN_TOKEN, untradableReason, validateExtensions, validateLaunch, type TokenExtensions } from '@/lib/launch'
 
 const LOW = '0x0000000000000000000000000000000000000001'
 const HIGH = '0xffffffffffffffffffffffffffffffffffffffff'
@@ -135,5 +135,43 @@ describe('token standard extensions', () => {
     expect(untradableReason({ ...PLAIN_TOKEN, nonTransferable: true })).toMatch(/soulbound/i)
     expect(untradableReason({ ...PLAIN_TOKEN, pausable: true })).toBeNull()
     expect(validateLaunch({ ...spec({ nonTransferable: true }, false), keep: '0' })).toMatch(/soulbound/i)
+  })
+})
+
+describe('what a curve does to its buyers', () => {
+  const c = { supply: 800_000_000, from: 5e-6, to: 5e-4 }
+  it('starts and ends where it says', () => {
+    expect(curvePrice(c, 0)).toBeCloseTo(c.from, 12)
+    expect(curvePrice(c, 1)).toBeCloseTo(c.to, 10)
+    expect(curveRaised(c, 0)).toBeCloseTo(0)
+    // Every coin, at the geometric mean of the two ends.
+    expect(curveRaised(c, 1)).toBeCloseTo(c.supply * Math.sqrt(c.from * c.to), 4)
+  })
+  it('reads how much is sold back from the price', () => {
+    for (const s of [0, 0.1, 0.5, 0.93, 1]) expect(curveSold(c, curvePrice(c, s))).toBeCloseTo(s, 9)
+    expect(curveSold(c, c.from / 2)).toBe(0)
+    expect(curveSold(c, c.to * 2)).toBeCloseTo(1)
+  })
+  it('sells what the money is worth, less the fee, and stops at the end', () => {
+    const b = curveBuy(c, 1000, 0.01)
+    expect(b.spent).toBeCloseTo(1000, 6)
+    expect(curveRaised(c, b.sold)).toBeCloseTo(990, 6)
+    expect(b.coins).toBeLessThan(990 / c.from)
+    expect(b.coins).toBeGreaterThan(990 / b.price)
+    // Two buys are one buy of both.
+    const half = curveBuy(c, 500, 0.01)
+    expect(half.coins + curveBuy(c, 500, 0.01, half.sold).coins).toBeCloseTo(b.coins, 2)
+    const all = curveBuy(c, 1e12, 0.01)
+    expect(all.sold).toBeCloseTo(1)
+    expect(all.spent * 0.99).toBeCloseTo(curveRaised(c, 1), 3)
+  })
+  it('is the position the launch signs, whichever side the coin is on', () => {
+    for (const token of ['0x' + '1'.repeat(40), '0x' + 'f'.repeat(40)]) {
+      const l = launchCurve({ token, quote: '0x' + '8'.repeat(40), startPrice: 5e-6, multiple: 100, spacing: 200 })
+      const shape = curveOf({ liquidity: '1000', tick_lower: l.tickLower, tick_upper: l.tickUpper }, l.tokenIsToken0 ? 0 : 1)!
+      expect(shape.from / l.startPrice).toBeCloseTo(1, 9)
+      expect(shape.to / l.endPrice).toBeCloseTo(1, 9)
+    }
+    expect(curveOf({ liquidity: '1000', tick_lower: -887200, tick_upper: 887200 }, 0)).toBeNull()
   })
 })

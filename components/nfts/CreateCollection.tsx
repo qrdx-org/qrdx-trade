@@ -2,25 +2,19 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ImagePlus } from 'lucide-react'
-import { Eyebrow, PageHeader } from '@/components/motion'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { TradeGate } from '@/components/trade/TradeGate'
+import { Choice, Line, PANEL, Part, SplitBar, Submit, TextField } from '@/components/earn/bits'
+import { PageHeader, Slider, WRAP } from '@/components/motion'
 import { waitForExchange } from '@/lib/nft-client'
-import type { NodeNftCollection } from '@/lib/server/node'
 import { useNet, useWallet } from '@/lib/wallet/WalletContext'
-import { Steps } from './ItemDialog'
-import { NftImage } from './NftMedia'
+import { cn } from '@/lib/utils'
+import { percentOf, Steps } from './bits'
+import { MetadataNote, NftImage, shortAddr, useMetadata } from './NftMedia'
 import type { Step } from './useNftActions'
 
-const ADDRESS = /^0x(PQ[0-9a-fA-F]{64}|[0-9a-fA-F]{40})$/
-const URI_HINT = 'A JSON document in the common NFT format (name, description, image, attributes), at https://, ipfs:// or ar://. At most 256 characters.'
-
 /**
- * Create a native NFT collection (NFT_CREATE_COLLECTION): its name, symbol and metadata, an
- * optional supply cap, a royalty for marketplaces (ERC-2981), and whether it is soulbound.
- * You hold its mint and update authorities. Then mint into it on its page.
+ * Create a native NFT collection (NFT_CREATE_COLLECTION), one question at a time with its card beside
+ * them: name and look, how many there can be, the creator's share (ERC-2981), and what can change.
+ * You hold its mint and update authorities. Pieces are added on its own page.
  */
 export function CreateCollection() {
   const w = useWallet()
@@ -29,26 +23,28 @@ export function CreateCollection() {
   const [name, setName] = useState('')
   const [symbol, setSymbol] = useState('')
   const [uri, setUri] = useState('')
+  const [capped, setCapped] = useState(false)
   const [maxSupply, setMaxSupply] = useState('')
-  const [royalty, setRoyalty] = useState('5')
+  const [royalty, setRoyalty] = useState(5)
   const [soulbound, setSoulbound] = useState(false)
   const [lockMetadata, setLockMetadata] = useState(false)
   const [steps, setSteps] = useState<Step[]>([])
   const [busy, setBusy] = useState(false)
+  const meta = useMetadata(uri || null)
 
-  const bps = Math.round(Number(royalty || 0) * 100)
-  const problem =
-    !name.trim() || name.trim().length > 64
-      ? 'Name it (1–64 characters)'
-      : !symbol.trim() || symbol.length > 16 || /[\s:]/.test(symbol)
-        ? 'A symbol of 1–16 characters, no spaces'
+  const bps = Math.round(royalty * 100)
+  const cap = capped ? maxSupply : ''
+  const problem = !name.trim()
+    ? 'Give it a name'
+    : !symbol.trim()
+      ? 'Give it a short name'
+      : /[\s:]/.test(symbol)
+        ? 'No spaces or colons in the short name'
         : uri.length > 256
-          ? 'The metadata URI is too long'
-          : maxSupply && !/^[1-9]\d*$/.test(maxSupply)
-            ? 'The max supply is a whole number'
-            : !Number.isFinite(bps) || bps < 0 || bps > 10_000
-              ? 'The royalty is 0–100%'
-              : null
+          ? 'The link is too long'
+          : capped && !/^[1-9]\d*$/.test(maxSupply)
+            ? 'Enter how many there can be'
+            : null
 
   const create = async () => {
     if (problem) return
@@ -56,8 +52,8 @@ export function CreateCollection() {
     const s: Step[] = [{ label: `Create ${name.trim()}`, state: 'signing' }]
     setSteps([...s])
     try {
-      const params: Record<string, unknown> = { name: name.trim(), symbol: symbol.trim(), uri: uri.trim(), royalty_bps: bps }
-      if (maxSupply) params.max_supply = Number(maxSupply)
+      const params: Record<string, unknown> = { name: name.trim(), symbol: symbol.trim(), uri: uri.trim(), royalty_bps: soulbound ? 0 : bps }
+      if (cap) params.max_supply = Number(cap)
       if (soulbound) params.non_transferable = true
       if (lockMetadata) params.update_authority = ''
       const { txHash } = await w.sendExchange({ op: 'NFT_CREATE_COLLECTION', params, label: `Create NFT collection ${name.trim()}` })
@@ -74,140 +70,112 @@ export function CreateCollection() {
   }
 
   return (
-    <main>
-      <PageHeader
-        back={{ href: '/nfts', label: 'NFT market' }}
-        title={[{ text: 'Create a' }, { text: 'collection', serif: true }]}
-        text={`A native collection on ${network.name}: no contract to deploy. Every NFT minted into it is verified as part of it, because only its mint authority (you) can mint.`}
-      />
-      <div className="mx-auto mt-10 grid w-full max-w-[1200px] grid-cols-1 items-start gap-8 px-4 sm:px-8 lg:grid-cols-[minmax(0,1fr)_300px]">
-        <div className="overflow-hidden rounded-xl border bg-card">
-        <TradeGate page action="create a collection">
-          <div className="space-y-5 p-5 sm:p-6">
-            <Field label="Name">
-              <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={64} placeholder="Quantum Art" />
-            </Field>
-            <Field label="Symbol">
-              <Input value={symbol} onChange={(e) => setSymbol(e.target.value.replace(/\s/g, '').toUpperCase())} maxLength={16} placeholder="QART" />
-            </Field>
-            <Field label="Collection metadata URI" hint={URI_HINT}>
-              <Input value={uri} onChange={(e) => setUri(e.target.value.trim())} maxLength={256} placeholder="ipfs://…/collection.json" className="font-mono text-xs" />
-            </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Max supply" hint="Empty for no cap.">
-                <Input value={maxSupply} onChange={(e) => setMaxSupply(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder="unlimited" className="tabular" />
-              </Field>
-              <Field label="Royalty (%)" hint="Paid to you on every sale through the market.">
-                <Input value={royalty} onChange={(e) => setRoyalty(e.target.value.replace(/[^0-9.]/g, ''))} inputMode="decimal" className="tabular" />
-              </Field>
+    <main className="pb-8">
+      <PageHeader back={{ href: '/nfts', label: 'NFT market' }} title={[{ text: 'Start a' }, { text: 'collection', serif: true }]} text={`A home for your pieces on ${network.name}, with no contract to deploy. Only you can add to it, so everyone knows what is really yours.`} />
+      <div className={cn(WRAP, 'mt-10 grid grid-cols-1 items-start gap-10 lg:mt-14 lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-16')}>
+        <div className="space-y-14">
+          <Part n={1} title="What is it called?" text="The name people see, and a short one for lists.">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+              <TextField id="collection-name" label="Name" value={name} onChange={setName} maxLength={64} placeholder="Quantum Art" />
+              <TextField id="collection-symbol" label="Short name" value={symbol} onChange={(v) => setSymbol(v.replace(/\s/g, '').toUpperCase())} maxLength={16} placeholder="QART" />
             </div>
-            {bps > 1000 && <p className="text-[11px] text-warn">Royalties above 10% make buyers think twice.</p>}
-            <label className="flex cursor-pointer gap-2 text-xs">
-              <input type="checkbox" checked={soulbound} onChange={(e) => setSoulbound(e.target.checked)} className="mt-0.5 accent-[hsl(var(--foreground))]" />
-              <span>
-                <span className="text-[13px] font-medium">Soulbound</span>
-                <span className="block text-muted-foreground">NFTs can never be transferred or sold: badges, memberships, credentials.</span>
-              </span>
-            </label>
-            <label className="flex cursor-pointer gap-2 text-xs">
-              <input type="checkbox" checked={lockMetadata} onChange={(e) => setLockMetadata(e.target.checked)} className="mt-0.5 accent-[hsl(var(--foreground))]" />
-              <span>
-                <span className="text-[13px] font-medium">Freeze the metadata</span>
-                <span className="block text-muted-foreground">Nobody can ever change the collection&apos;s or its NFTs&apos; names and URIs. Otherwise you can.</span>
-              </span>
-            </label>
-            <Button className="w-full" disabled={!!problem || busy || !w.rightNetwork} onClick={create}>
-              {busy ? 'Confirm in wallet…' : problem ?? `Create ${name.trim()}`}
-            </Button>
-            <Steps steps={steps} />
+          </Part>
+
+          <Part n={2} title="What does it look like?" text="A link to a file with its picture and description. You can leave it out, and set it later.">
+            <TextField mono id="collection-uri" label="Link to the file (optional)" value={uri} onChange={(v) => setUri(v.trim())} maxLength={256} placeholder="ipfs://…/collection.json" note={<MetadataNote uri={uri} />} />
+          </Part>
+
+          <Part n={3} title="How many pieces can there be?" text="A limit is for good: nobody can raise it, you included.">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="radiogroup" aria-label="How many pieces">
+              <Choice on={!capped} onPick={() => setCapped(false)} title="No limit">
+                Add as many as you like, whenever you like.
+              </Choice>
+              <Choice on={capped} onPick={() => setCapped(true)} title="A set number">
+                Buyers know how rare each one is.
+              </Choice>
+            </div>
+            {capped && (
+              <div className="swap-in mt-3">
+                <TextField id="collection-max" label="Never more than" value={maxSupply} onChange={(v) => setMaxSupply(v.replace(/\D/g, ''))} inputMode="numeric" placeholder="100" note={Number(maxSupply) > 999 ? Number(maxSupply).toLocaleString('en-US') : undefined} />
+              </div>
+            )}
+          </Part>
+
+          <Part n={4} title="Can people sell them?" text="Most are bought and sold. Some are meant to stay with one person: a badge, a membership, a certificate.">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Can they be sold">
+              <Choice on={!soulbound} onPick={() => setSoulbound(false)} title="Yes">
+                Owners can sell them and give them away.
+              </Choice>
+              <Choice on={soulbound} onPick={() => setSoulbound(true)} title="Never">
+                Each stays with whoever gets it first. Also called soulbound.
+              </Choice>
+            </div>
+            {!soulbound && (
+              <div className="swap-in mt-8">
+                <div className="mb-3 flex items-baseline justify-between gap-4 text-sm">
+                  <span className="text-muted-foreground">Your share of every sale</span>
+                  <span className="num text-[17px] font-medium tracking-tight">{percentOf(bps)}</span>
+                </div>
+                <Slider label="Your share of every sale" value={royalty} min={0} max={25} step={0.5} marks={[0, 2.5, 5, 10]} onChange={setRoyalty} format={(v) => `${v}%`} />
+                <SplitBar
+                  tall
+                  className="mt-6"
+                  label="What a sale of 100 QRDX pays"
+                  parts={[
+                    { key: 'seller', label: 'Of 100 QRDX, the seller gets', value: 100 - royalty, text: String(100 - royalty), look: 'full' },
+                    { key: 'you', label: 'You get', value: royalty, text: String(royalty), look: 'line' },
+                  ]}
+                />
+                {royalty > 10 && <p className="mt-3 text-[13px] text-warn">More than 10% makes buyers think twice.</p>}
+              </div>
+            )}
+          </Part>
+
+          <Part n={5} title="Can its details change later?" text="Names, pictures and descriptions, of the collection and of every piece in it.">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Can its details change">
+              <Choice on={!lockMetadata} onPick={() => setLockMetadata(false)} title="Yes, by me">
+                You can fix a mistake, or move the files.
+              </Choice>
+              <Choice on={lockMetadata} onPick={() => setLockMetadata(true)} title="Never">
+                What people buy is what they keep. This cannot be undone.
+              </Choice>
+            </div>
+          </Part>
+        </div>
+
+        <aside className="lg:sticky lg:top-6">
+          <p className="mb-3 text-[13px] text-muted-foreground">How people will see it</p>
+          <div className="overflow-hidden rounded-2xl border bg-card">
+            {uri ? (
+              <NftImage uri={uri} name={name || 'New'} rounded="rounded-none" />
+            ) : (
+              <div className="grid aspect-[16/10] place-items-center border-b border-dashed bg-foreground/[0.03] text-[13px] text-muted-foreground">Its picture goes here</div>
+            )}
+            <div className="p-5">
+              <p className="truncate text-[17px] font-medium tracking-tight">{name || 'Your collection'}</p>
+              <p className="text-[13px] text-muted-foreground">{w.trader ? <>by <span className="font-mono text-xs">{shortAddr(w.trader)}</span></> : (symbol || 'SHORT NAME')}</p>
+              {meta?.description && <p className="mt-3 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">{meta.description}</p>}
+            </div>
           </div>
-        </TradeGate>
-        </div>
-        <div className="lg:sticky lg:top-6">
-          <Eyebrow className="mb-3">Preview</Eyebrow>
-          <NftImage uri={uri} name={name || 'New'} />
-          <p className="mt-3 truncate text-[15px] font-medium tracking-tight">{name || 'Collection name'}</p>
-        </div>
+          <div className={cn(PANEL, 'mt-5 lg:static')}>
+            <dl className="border-b border-foreground/[0.07] pb-3">
+              <Line k="Pieces">{capped ? (maxSupply ? `At most ${Number(maxSupply).toLocaleString('en-US')}` : '—') : 'No limit'}</Line>
+              <Line k="Your share of a sale">{soulbound ? 'Never sold' : percentOf(bps)}</Line>
+              <Line k="Details">{lockMetadata ? 'Fixed for good' : 'You can change them'}</Line>
+              <Line k="You pay" strong>
+                Gas only
+              </Line>
+            </dl>
+            <div className="mt-5 space-y-3">
+              <Submit problem={problem} busy={busy} onClick={() => void create()}>
+                Create {name.trim()}
+              </Submit>
+              <Steps steps={steps} />
+            </div>
+            <p className="mt-4 text-xs leading-relaxed text-muted-foreground">It starts empty. You add pieces on its page, as soon as it exists.</p>
+          </div>
+        </aside>
       </div>
     </main>
-  )
-}
-
-/** Mint into a collection you are the mint authority of (NFT_MINT). */
-export function MintPanel({ collection, onMinted }: { collection: NodeNftCollection; onMinted: () => void }) {
-  const w = useWallet()
-  const { apiBase } = useNet()
-  const [uri, setUri] = useState('')
-  const [name, setName] = useState('')
-  const [to, setTo] = useState('')
-  const [tokenId, setTokenId] = useState('')
-  const [steps, setSteps] = useState<Step[]>([])
-  const [busy, setBusy] = useState(false)
-  const full = collection.max_supply != null && collection.supply >= collection.max_supply
-  const problem = full ? 'The collection is at its max supply' : to && !ADDRESS.test(to) ? 'The recipient must be a 0x… or 0xPQ… address' : uri.length > 256 ? 'The URI is too long' : tokenId && !/^\d+$/.test(tokenId) ? 'The token id is a whole number' : null
-
-  const mint = async () => {
-    setBusy(true)
-    const s: Step[] = [{ label: `Mint ${name || 'an NFT'}`, state: 'signing' }]
-    setSteps([...s])
-    try {
-      const params: Record<string, unknown> = { collection: collection.collection }
-      if (uri) params.uri = uri
-      if (name) params.name = name
-      if (to) params.to = to
-      if (tokenId) params.token_id = tokenId
-      const { txHash } = await w.sendExchange({ op: 'NFT_MINT', params, label: `Mint ${name || 'an NFT'} in ${collection.name}` })
-      const data = await waitForExchange(apiBase, txHash)
-      s[0] = { ...s[0], label: `Minted #${String(data.token_id ?? '')}`, state: 'done' }
-      setSteps([...s])
-      setUri('')
-      setName('')
-      setTokenId('')
-      onMinted()
-    } catch (e) {
-      s[0] = { ...s[0], state: 'failed', error: (e as Error).message }
-      setSteps([...s])
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <details className="rounded-xl border bg-card p-4 text-sm">
-      <summary className="flex cursor-pointer items-center gap-1.5 font-medium">
-        <ImagePlus className="h-4 w-4" /> Mint into {collection.name}
-        <span className="text-xs font-normal text-muted-foreground">you are its mint authority</span>
-      </summary>
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        <Field label="Metadata URI" hint="The NFT's JSON (name, description, image, attributes).">
-          <Input value={uri} onChange={(e) => setUri(e.target.value.trim())} maxLength={256} placeholder="ipfs://…/1.json" className="font-mono text-xs" />
-        </Field>
-        <Field label="Name" hint="Optional; the metadata's name is shown otherwise.">
-          <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={64} placeholder={`${collection.name} #${collection.minted + 1}`} />
-        </Field>
-        <Field label="To" hint="Empty mints to you.">
-          <Input value={to} onChange={(e) => setTo(e.target.value.trim())} placeholder="0xPQ… or 0x…" className="font-mono text-xs" />
-        </Field>
-        <Field label="Token id" hint="Empty takes the next number.">
-          <Input value={tokenId} onChange={(e) => setTokenId(e.target.value.replace(/\D/g, ''))} inputMode="numeric" placeholder={String(collection.minted + 1)} className="tabular" />
-        </Field>
-      </div>
-      <Button className="mt-3" size="sm" disabled={!!problem || busy || !w.rightNetwork} onClick={mint}>
-        {busy ? 'Confirm in wallet…' : problem ?? 'Mint'}
-      </Button>
-      <div className="mt-2">
-        <Steps steps={steps} />
-      </div>
-    </details>
-  )
-}
-
-function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <div className="mb-1 text-xs font-medium">{label}</div>
-      {children}
-      {hint && <p className="mt-1 text-[11px] text-muted-foreground">{hint}</p>}
-    </div>
   )
 }

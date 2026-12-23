@@ -11,8 +11,10 @@
 
 import { marketPath } from '../assets'
 import { dec, mul, str } from '../decimal'
+import { curveOf, curveRaised, curveSold } from '../launch'
 import { isInverted, orientPrice } from '../pairs'
 import type { Launch } from '../types'
+import { blockTimes } from './blocks'
 import { cached } from './cache'
 import { nowSec } from './http'
 import { apiAsset, historyMarketStats } from './markets'
@@ -21,6 +23,23 @@ import { usdQuotes } from './usd'
 import type { Net } from './net'
 import type { NodePool } from './node'
 import { refForAddress, tokenIndex } from './resolve'
+import { mapLimit } from './util'
+
+/** Creators whose launch curves are read, those of the newest coins with a market first. */
+const CURVE_CREATORS = 40
+
+/** The largest position with two ends the creator has in the pool, as a curve and how far along it is. */
+async function creatorCurve(net: Net, creator: string, pool: NodePool, coin: 0 | 1, price: number): Promise<NonNullable<Launch['market']>['curve']> {
+  const positions = await cached(net.key(`positions:${creator}`), 15_000, () => net.node.positions(creator)).catch(() => [])
+  const curve = positions
+    .filter((p) => p.pool_id === pool.pool_id)
+    .map((p) => curveOf(p, coin))
+    .filter((c) => c !== null)
+    .sort((a, b) => b.supply - a.supply)[0]
+  if (!curve || !(price > 0)) return null
+  const sold = curveSold(curve, price)
+  return { from: curve.from, to: curve.to, sold, raised: curveRaised(curve, sold) }
+}
 
 export async function launches(net: Net, limit: number): Promise<{ launches: Launch[]; height: number | null; source: 'node'; asOf: number }> {
   const [idx, pools] = await Promise.all([
@@ -46,9 +65,17 @@ export async function launches(net: Net, limit: number): Promise<{ launches: Lau
       })[0]
     if (best) markets.set(addr, best)
   }
-  const [history, usd] = await Promise.all([
+  const curves = new Map<string, NonNullable<Launch['market']>['curve']>()
+  const [history, usd, times] = await Promise.all([
     poolStats(net, [...markets.values()].map((m) => m.p.pool_id)),
     usdQuotes(net).catch(() => new Map()),
+    blockTimes(net, community.map((t) => t.created_height)),
+    mapLimit(community.filter((t) => markets.has(t.token_address.toLowerCase())).slice(0, CURVE_CREATORS), 6, async (t) => {
+      const addr = t.token_address.toLowerCase()
+      const { p } = markets.get(addr)!
+      const inverted = isInverted(addr, p.token0.toLowerCase())
+      curves.set(addr, await creatorCurve(net, t.creator, p, inverted ? 1 : 0, Number(orientPrice(p.price, inverted))))
+    }),
   ])
 
   const out = community.map((t): Launch => {
@@ -72,12 +99,15 @@ export async function launches(net: Net, limit: number): Promise<{ launches: Lau
         priceUsd: tokenUsd?.price ?? null,
         liquidity: best.p.liquidity,
         ...historyMarketStats(history[best.p.pool_id], inverted),
+        curve: curves.get(addr) ?? null,
       }
     }
     return {
       token,
       creator: t.creator,
       createdHeight: t.created_height,
+      createdAt: times.get(t.created_height) ?? null,
+      description: idx.profiles.get(addr)?.profile.description ?? null,
       totalSupply: t.total_supply,
       fixedSupply: t.mint_authority === null,
       freezable: t.freeze_authority !== null,

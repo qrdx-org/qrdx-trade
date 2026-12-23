@@ -184,6 +184,10 @@
 html {
   scroll-behavior: smooth;
 }
+/* On a touch screen: one finger scrolls, and neither two fingers nor a double tap zooms the page (components/chrome/NoZoom). */
+@media (pointer: coarse) {
+  html, body, #main { touch-action: pan-x pan-y; }
+}
 
 /* Custom scrollbar - Cleaner design */
 ::-webkit-scrollbar {

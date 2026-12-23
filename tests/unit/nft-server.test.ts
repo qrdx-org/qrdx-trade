@@ -25,7 +25,7 @@ const node = {
   nftCollections: async () => [collectionRow],
   nftCollection: async () => collectionRow,
   nft: async (_c: string, id: string) => nftRow(id),
-  nftsOf: async () => [nftRow('1')],
+  nftsOf: async (owner: string) => heldBy(owner),
   history: async () => ({ transactions: [], next_cursor: null }),
   token: async () => null,
   // The market's own runtime code at its address (lib/server/nfts.ts checks it on chain).
@@ -33,13 +33,17 @@ const node = {
   logs: async () => [listed(1, 2n * 10n ** 18n, 10), listed(2, 5n * 10n ** 18n, 11), listed(3, 10n ** 18n, 12), sold(3, 10n ** 18n, 13), listed(4, 3n * 10n ** 18n, 14, owners['4'])],
   batch: async (calls: { method: string; params: unknown[] }[]) =>
     calls.map((c) =>
-      c.method === 'exchange_getNft'
+      (asked.push(`${c.method}:${c.params[1]}`), c.method === 'exchange_getNft')
         ? nftRow(String(c.params[1]))
+        : c.method === 'exchange_getNftsOf'
+        ? heldBy(String(c.params[0]))
         : c.method === 'exchange_isNftOperator'
           ? String(c.params[1]) === accountId(SELLER) // only the first seller approved the market
           : null
     ),
 }
+const asked: string[] = []
+const heldBy = (owner: string) => Object.keys(owners).filter((id) => accountId(owners[id]) === accountId(owner)).map(nftRow)
 const collectionRow = { collection: COLL, name: 'Lattice', symbol: 'LAT', uri: '', creator: SELLER, max_supply: null, supply: 4, minted: 4, burned: 0, royalty_bps: 500, royalty_recipient: SELLER, update_authority: SELLER, mint_authority: SELLER, non_transferable: false, created_height: 1 }
 const nftRow = (id: string) => (owners[id] ? { collection: COLL, token_id: id, owner: owners[id], uri: '', name: `#${id}`, approved: null, minted_height: 1 } : null)
 
@@ -71,6 +75,21 @@ describe('NFT market reads', () => {
     expect(by['2']).toMatchObject({ live: false })
     expect(by['3']).toBeNull()
     expect(by['4']).toMatchObject({ live: false })
+  })
+
+  it('reads a collection by who holds it: one call an account, none for an NFT it already has', async () => {
+    asked.length = 0
+    const page = await mod.collectionPage(net, COLL)
+    expect(page.items.map((i) => i.token_id)).toEqual(['1', '2', '3', '4'])
+    expect(page.truncated).toBe(false)
+    expect(asked.filter((a) => a.startsWith('exchange_getNft:'))).toEqual([]) // creator, seller and buyer hold them all
+  })
+
+  it('puts only what would sell on the front page, with a few NFTs of each collection', async () => {
+    const o = await mod.marketOverview(net)
+    expect(o.forSale.map((i) => i.token_id)).toEqual(['1'])
+    expect(o.collections[0].samples).toEqual([]) // these NFTs have no metadata
+    expect(o.sales[0]).toMatchObject({ tokenId: '3', time: null }) // the stub does not say when
   })
 
   it('counts the floor from live QRDX listings and the volume from sales', async () => {

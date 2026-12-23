@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { ConnectButton } from '@/components/wallet/ConnectButton'
 import { cmp, dec, mul, round, str } from '@/lib/decimal'
@@ -96,6 +96,72 @@ export function Step({ n, title, right, children, className }: { n: number; titl
   )
 }
 
+/** A numbered part of a long form: a question, why it matters, and what to answer it with. */
+export function Part({ n, title, text, children }: { n: number; title: ReactNode; text?: ReactNode; children: ReactNode }) {
+  return (
+    <section>
+      <div className="flex gap-4">
+        <span className="num mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full border border-foreground/20 text-[13px]">{n}</span>
+        <div>
+          <h2 className="text-[1.3rem] font-medium leading-tight tracking-[-0.03em]">{title}</h2>
+          {text && <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-muted-foreground">{text}</p>}
+        </div>
+      </div>
+      <div className="mt-6 sm:pl-11">{children}</div>
+    </section>
+  )
+}
+
+/** One answer of a few, as a card. With `title`, that is its name and `children` what it means. */
+export function Choice({ on, onPick, disabled, title, children }: { on: boolean; onPick: () => void; disabled?: boolean; title?: string; children?: ReactNode }) {
+  const id = useId()
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={on}
+      aria-labelledby={title ? `${id}t` : undefined}
+      aria-describedby={title && children ? `${id}d` : undefined}
+      disabled={disabled}
+      onClick={onPick}
+      className={cn('press flex flex-col items-start justify-start rounded-2xl border bg-card p-4 text-left transition-[border-color,box-shadow] duration-300 disabled:opacity-45', on ? 'border-foreground shadow-[inset_0_0_0_1px_hsl(var(--foreground))]' : 'hover:border-foreground/30')}
+    >
+      {title ? (
+        <>
+          <span id={`${id}t`} className="block text-[17px] font-medium tracking-tight">
+            {title}
+          </span>
+          {children && (
+            <span id={`${id}d`} className="mt-1.5 block text-[13px] leading-relaxed text-muted-foreground">
+              {children}
+            </span>
+          )}
+        </>
+      ) : (
+        children
+      )}
+    </button>
+  )
+}
+
+/** A line of text in a form, named above and set large. */
+export function TextField({ id, label, value, onChange, placeholder, note, bad, right, mono, ...rest }: { id: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string; note?: ReactNode; bad?: boolean; right?: ReactNode; mono?: boolean; maxLength?: number; inputMode?: 'text' | 'decimal' | 'numeric' | 'url' }) {
+  return (
+    <div>
+      <div className={cn('field rounded-xl px-4 py-3', bad && '!border-ask/50')}>
+        <label htmlFor={id} className="text-xs text-muted-foreground">
+          {label}
+        </label>
+        <div className="flex h-9 items-center gap-3">
+          <input id={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} autoComplete="off" spellCheck={false} className={cn('min-w-0 flex-1 bg-transparent placeholder:text-muted-foreground/50', mono ? 'font-mono text-sm' : 'text-[19px] font-medium tracking-[-0.02em]')} {...rest} />
+          {right}
+        </div>
+      </div>
+      {note && <p className={cn('mt-2 text-xs leading-relaxed', bad ? 'text-ask' : 'text-muted-foreground')}>{note}</p>}
+    </div>
+  )
+}
+
 /**
  * An amount of one token: large, with what you have under it and quick parts of that. `off` is said in
  * its place when the amount is not needed at all.
@@ -184,7 +250,7 @@ export function Chip({ children, onClick, active, disabled }: { children: ReactN
       onClick={onClick}
       disabled={disabled}
       aria-pressed={active}
-      className={cn('press relative inline-flex h-6 items-center rounded-full border px-2.5 text-[11px] font-medium after:absolute after:-inset-y-2 after:inset-x-0 disabled:opacity-40', active ? 'border-foreground bg-foreground text-background' : 'border-foreground/15 text-foreground hover:border-foreground/40')}
+      className={cn('press relative inline-flex h-6 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium after:absolute after:-inset-y-2 after:inset-x-0 disabled:opacity-40', active ? 'border-foreground bg-foreground text-background' : 'border-foreground/15 text-foreground hover:border-foreground/40')}
     >
       {children}
     </button>

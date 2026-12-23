@@ -3,8 +3,9 @@ import './globals.css'
 import { ThemeProvider } from '@/components/theme-provider'
 import { WalletProvider } from '@/lib/wallet/WalletContext'
 import { StaleBuildGuard } from '@/components/StaleBuildGuard'
+import { NoZoom } from '@/components/chrome/NoZoom'
 import { TermsGate } from '@/components/chrome/TermsGate'
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 
 const sans = Geist({ subsets: ['latin'], variable: '--font-geist' })
 const mono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' })
@@ -56,11 +57,21 @@ export const metadata: Metadata = {
   },
 }
 
+// The site is laid out for the phone's width and never zooms by accident (see NoZoom).
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  minimumScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+}
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={`${sans.className} ${sans.variable} ${mono.variable} ${serif.variable}`}>
         <StaleBuildGuard />
+        <NoZoom />
         <ThemeProvider
           attribute="class"
           defaultTheme="dark"

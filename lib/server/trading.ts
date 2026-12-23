@@ -82,7 +82,7 @@ export async function leaderboard(net: Net, window: string, metric: string, limi
   if (!['pnl', 'volume'].includes(metric)) throw new ApiError('bad_request', 'metric is pnl or volume')
   const rows = await net.node.leaderboard(window, metric, Math.max(1, Math.min(100, limit)))
   if (!rows) throw missing('leaderboard')
-  return { window, metric, rows, source: 'node' as const, asOf: nowSec() }
+  return { market: 'perps' as const, window, metric, rows, source: 'node' as const, asOf: nowSec() }
 }
 
 export function vaultView(v: NodeUserVault) {

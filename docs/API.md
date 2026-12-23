@@ -505,13 +505,15 @@ first, with the market each trades on.
 
 ```json
 { "launches": [ {
-    "token": <asset>, "creator": "0xPQ…", "createdHeight": 812,
+    "token": <asset>, "creator": "0xPQ…", "createdHeight": 812, "createdAt": 1797985478,
+    "description": "A frog in two ponds at once.",
     "totalSupply": "1000000000",
     "fixedSupply": true, "freezable": false,
     "market": { "quote": <asset>, "path": "/trade/0x7c1e…/qrdx", "poolId": "…",
                 "feeRate": "0.01", "price": "0.00000598", "marketCap": "5983.09",
                 "priceUsd": "0.00000508", "marketCapUsd": "5085.63", "liquidity": "1843.2",
-                "change24h": "19.66", "volume24h": "1000" } } ],
+                "change24h": "19.66", "volume24h": "1000",
+                "curve": { "from": 6.2e-9, "to": 6.2e-7, "sold": 0.68, "raised": 9.1 } } } ],
   "height": 830, "source": "node", "asOf": … }
 ```
 
@@ -523,6 +525,13 @@ first, with the market each trades on.
   token's USD price (see Prices; usually a route through its pool), and
   `marketCapUsd` is `priceUsd × totalSupply`; both `null` with no route.
   `change24h` and `volume24h` come from the pool's recorded history.
+- `createdAt` is when that block was made (unix seconds), `null` when the node did not say.
+  `description` is what the creator published about the coin (docs/PROFILES.md): their claim, not a
+  check; `null` when there is none.
+- `curve` is the creator's launch curve in that pool: its first and last price (quote per token), the
+  part of it that is bought (0 to 1) and what buyers have paid in (quote). For reading only: these are
+  floats worked out from the position and the price. `null` when the creator holds no position there;
+  read for the 40 newest coins with a market.
 
 ---
 
@@ -609,18 +618,24 @@ no live market. The NFTs page deploys the contract from the connected account an
 ### `GET /api/v1/nfts`
 
 Every collection (`exchange_getNftCollections`) with `stats` (`listed`, `floor` and `volume` in QRDX,
-`sales`), and the 100 most recent sales.
+`sales`) and `samples` (the metadata URIs of its first four NFTs, for the 12 largest collections);
+`forSale`, the NFTs that can be bought now, newest listing first (from the 60 newest; empty without a
+market contract); and the 100 most recent `sales`. The newest 24 sales have `time` (unix seconds), the
+rest only their `block`.
 
 ### `GET /api/v1/nfts/{collection}`
 
-A collection, its NFTs (up to 2,000; `truncated` when there are more), each with `owner`, `ownerId` (the
-20-byte account the EVM sees) and `listing`, the collection's `stats` (with `owners`) and its sales. The
-node keeps no list of a collection's members, so they are read by id: 1 up to the number minted, plus ids
-its mint authority and creator chose at mint.
+A collection, its NFTs (up to 2,000; `truncated` when some are missing), each with `owner`, `ownerId`
+(the 20-byte account the EVM sees) and `listing`, the collection's `stats` (with `owners`) and its sales.
+The node keeps no list of a collection's members, only of an account's NFTs, so they are read from the
+accounts known to hold some (its creator, its mint authority, everyone who has listed, bought or sold),
+and whatever is left by id: 1 up to the number minted, plus ids its mint authority and creator chose at
+mint, at most 400 of them a read.
 
 ### `GET /api/v1/nfts/{collection}/{tokenId}`
 
-One NFT with its listing and its market history (listed, delisted, sold).
+One NFT with its listing, `mintedAt` (unix seconds or `null`) and its market history (listed, delisted,
+sold), each with `time`.
 
 ### `GET /api/v1/nfts/accounts/{address}`
 
@@ -702,10 +717,18 @@ Rows are the node's own, in its pair order. Each also has `shown`, the market as
 `{ base, quote, path, inverted }`, and on a trade `side`, `price` and `amount` turned to match. It is
 `null` for a market that is not a known spot pair (a perp).
 
-### `GET /api/v1/leaderboard?window=day|week|month|all&metric=pnl|volume&limit=50`
+### `GET /api/v1/leaderboard?market=perps|spot&window=day|week|month|all&metric=pnl|volume&limit=50`
 
-Perps accounts ranked by realized PnL net of fees, or by volume: `{ rows: [{ account, pnl, volume,
-trades }] }`.
+`{ market, window, metric, rows: [{ account, pnl, volume, trades }] }`, `limit` up to 500.
+
+- `market=perps` (the default): accounts ranked by realized PnL net of fees, or by volume, by the node.
+  In units of the perps collateral.
+- `market=spot`: everyone in the spot trades of the window, in dollars. `pnl` is what they bought, less
+  what they sold, at today's prices, plus what they were paid and less what they paid; `null` for an
+  account with a trade in a coin that has no dollar price, and those come last. It leaves out pool
+  deposits, fees and transfers. Counted from the latest 5,000 trades of each of 12 pairs: `traders` is
+  how many there are in all, `trades` how many trades were counted, `from` the oldest one's time, and
+  `truncated` says the window holds more than that. `501` on a node without the trading history.
 
 ### `GET /api/v1/vaults`, `GET /api/v1/vaults/{vault}`, both `[?holder=0xPQ…]`
 

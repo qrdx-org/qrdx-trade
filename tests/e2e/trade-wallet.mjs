@@ -389,12 +389,14 @@ if ((await api('/api/v1/features')).trading) {
 
 // ── launch a coin ───────────────────────────────────────────────────────────
 console.log('Launch: token + pool in one block, then the curve')
-await page.goto(`${SITE}/launch`, { waitUntil: 'networkidle' })
-await page.getByPlaceholder('Quantum Frog').fill('Quantum Frog')
-await page.getByPlaceholder('QFROG').fill('QFROG')
+await page.goto(`${SITE}/launch/new`, { waitUntil: 'networkidle' })
+await page.getByLabel('Name', { exact: true }).fill('Quantum Frog')
+await page.getByLabel('Ticker', { exact: true }).fill('QFROG')
 // Keep 10 % of the supply, and keep the right to mint more.
-await page.getByRole('button', { name: '10%', exact: true }).click()
-await page.getByRole('button', { name: 'I can mint', exact: true }).click()
+await page.getByRole('slider', { name: 'Keep for yourself' }).focus()
+await page.keyboard.press('Home')
+for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight')
+await page.getByRole('radio', { name: 'Only me', exact: true }).click()
 await page.waitForTimeout(3000) // assets, prices and the QRDX balance load
 ap = nextApproval()
 await page.getByRole('button', { name: /^Launch QFROG$/ }).click()
@@ -487,12 +489,12 @@ await page.screenshot({ path: `${SHOTS}/your-tokens.png` })
 
 // ── token only, market later ────────────────────────────────────────────────
 console.log('Token only, then its market later')
-await page.goto(`${SITE}/launch`, { waitUntil: 'networkidle' })
+await page.goto(`${SITE}/launch/new`, { waitUntil: 'networkidle' })
 const another = page.getByRole('button', { name: /^Create another$/ })
 if (await another.isVisible().catch(() => false)) await another.click()
-await page.getByRole('radio', { name: /^Token only$/ }).click()
-await page.getByPlaceholder('Quantum Frog').fill('Later Coin')
-await page.getByPlaceholder('QFROG').fill('LATER')
+await page.getByRole('radio', { name: 'Token only' }).click()
+await page.getByLabel('Name', { exact: true }).fill('Later Coin')
+await page.getByLabel('Ticker', { exact: true }).fill('LATER')
 await page.waitForTimeout(2000)
 ap = nextApproval()
 await page.getByRole('button', { name: /^Create LATER$/ }).click()
@@ -509,7 +511,7 @@ for (let i = 0; i < 10 && !later; i++) {
 check('token exists with no market', later && later.market === null && later.fixedSupply, later?.token.address)
 
 await startMarket.click()
-await page.waitForURL(/\/launch\?token=0x[0-9a-f]{40}/)
+await page.waitForURL(/\/launch\/new\?token=0x[0-9a-f]{40}/)
 await page.getByText(/^Start a market for LATER$/).waitFor({ timeout: 30_000 })
 await page.waitForTimeout(3000)
 ap = nextApproval()

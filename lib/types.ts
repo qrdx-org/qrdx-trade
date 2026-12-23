@@ -423,6 +423,10 @@ export interface Launch {
   token: ApiAsset
   creator: string
   createdHeight: number
+  /** When that block was made, unix seconds; null when the node did not say. */
+  createdAt: number | null
+  /** What its creator published about it (docs/PROFILES.md): a claim, not a check. */
+  description: string | null
   totalSupply: string
   fixedSupply: boolean
   freezable: boolean
@@ -440,6 +444,11 @@ export interface Launch {
     liquidity: string
     change24h: string | null
     volume24h: string | null
+    /**
+     * The creator's launch curve in this pool: its first and last price (quote per token), how much of
+     * it is bought (0 to 1) and what buyers have put in (quote). Null when the creator has none there.
+     */
+    curve: { from: number; to: number; sold: number; raised: number } | null
   } | null
 }
 

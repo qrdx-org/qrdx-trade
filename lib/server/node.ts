@@ -876,6 +876,11 @@ export function createNodeClient(cfg: ServerConfig) {
       }
       return { epoch: read('epoch'), slot: read('slot') }
     },
+    /** When a block was made, unix seconds (`/get_block`, not cost-limited). */
+    blockTime: async (height: number): Promise<number | null> => {
+      const r = await rest<{ block?: { timestamp?: number | null } }>(cfg, `/get_block?block=${Math.max(0, height)}`)
+      return Number(r.block?.timestamp) || null
+    },
     /** Blocks from `start` (inclusive), ascending, with their exchange sections. */
     blocks: (start: number, limit: number) =>
       rest<NodeBlock[]>(cfg, `/get_blocks?offset=${Math.max(0, start)}&limit=${Math.min(512, limit)}`),

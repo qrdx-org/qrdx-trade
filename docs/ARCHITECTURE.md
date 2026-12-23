@@ -69,7 +69,10 @@ Trading is always in pairs:
 | `/swap` | Swap form (`?from=&to=` use the same segments). |
 | `/pools`, `/pools/{poolId}` | Your liquidity and every pool; one pool: its range chart, adding and taking out. |
 | `/pools/new` | Create a pool for any two tokens (`?token=0x…` preselects one). |
-| `/launch` | Launch a community coin; feed of the newest ones (§10). |
+| `/launch` | Every community coin, yours first, and how the price curve works (§10). |
+| `/launch/new` | Make a coin (`?token=0x…`: start a market for one that exists). A launch under way takes this page over until it is done. |
+| `/nfts`, `/nfts/{collection}`, `/nfts/create` | What is for sale and every collection; one collection (`?item=7` opens a piece); make one. |
+| `/leaderboard` | Who made and lost the most: `?market=spot\|perps`, `&window=day\|week\|month\|all`, `&by=pnl\|volume`. |
 | `/vaults`, `/vaults/{vault}` | Follow a trader, or lead a vault; one vault: its record, positions, owners, putting in and taking out. |
 | `/stake` | Stake QRDX with a validator, and get it back. |
 | `/portfolio` | What the account is worth, holds, has open and has done. `?view=holdings\|open\|performance\|activity\|account`, `&day=YYYY-MM-DD` (activity), `?address=0x…` for any account, read only. |
@@ -293,6 +296,22 @@ Three places to put money to work, built from the same parts (`components/earn/b
   amounts, and "If the price moves" leaves out fees.
 - **The epoch clock** counts on from the last block read, for at most a minute.
 
+### The leaderboard
+
+The perps board is the node's. The spot one is counted here (`lib/server/leaders.ts`) from the node's trade
+history, which names both sides of every fill: the latest 5,000 trades of each pair are read once, then
+only what is new. `lib/leaders.ts` does the sums and is unit-tested (`tests/unit/leaders.test.ts`): each
+fill is worth its amounts at today's prices, so nobody's starting balance is needed and a trade's two
+sides cancel out. The field ("Everyone at once") is one dot for each trader on a symmetric log scale,
+packed without overlap (`swarm`); a row opens to the account's own `/pnl` curve, one step per trade.
+
+### Zoom on phones
+
+Pages do not zoom on touch screens, so a stray pinch or double tap cannot leave one half off the screen:
+`viewport` in `app/layout.tsx`, `touch-action: pan-x pan-y` for coarse pointers in `app/globals.css`, and
+`components/chrome/NoZoom.tsx` for Safari on iOS, which ignores the first. One finger still scrolls, the
+price chart still pinches itself, and a computer's zoom and the phone's own text size still work.
+
 ### Content pages
 
 Every page outside the terminals is built from `components/motion/page.tsx`: `PageHeader` (one or two
@@ -371,6 +390,13 @@ QRDX, and offer the transfer that fixes it.
 relay's registry holds (`relay/src/profiles-do.ts`, `POST /api/{v}/nfts/market`), in either case only
 while its code on chain is the market's: a network reset leaves the market read-only rather than
 pointed at nothing, and a new deployment from the NFTs page opens trading without a site redeploy.
+
+**Reading a collection within the call budget.** The node allows a caller 50 calls a second, 100 at once,
+and charges a JSON-RPC batch by the call, so one `exchange_getNft` for each piece is refused at about a
+hundred pieces. `exchange_getNftsOf(owner, collection)` returns all of an account's pieces for one call:
+`members()` asks the accounts known to hold some, then reads what is missing by id, 40 at a time and
+paced, at most 400. What is for sale is read the same way, by seller. The page says "No such collection"
+only when the node says so; when it does not answer, the page says that and keeps asking.
 
 Perp prices and sizes sit on the market's grid (`szDecimals`: 5 significant figures, whole
 lots; `lib/perps.ts gridPrice`): the form says when an input is off it, and computed prices (a
@@ -463,9 +489,9 @@ app/
   (trading)/trade/[base]/page.tsx       → /trade/{base}/{default quote}
   (trading)/trade/[base]/[quote]/       spot trading (SpotTradeView)
   (trading)/perps/…                     /perps → first market; perps trading (PerpTradeView)
-  (trading)/swap/  pools/  pools/[poolId]/  pools/new/  launch/  portfolio/
+  (trading)/swap/  pools/  pools/[poolId]/  pools/new/  launch/  launch/new/  portfolio/
   api/[version]/**/route.ts             public API; [version] is v1 (mainnet) or v1-test (testnet)
-  (trading)/stake/  vaults/  vaults/[vault]/
+  (trading)/stake/  vaults/  vaults/[vault]/  nfts/  nfts/[collection]/  nfts/create/  leaderboard/
   analytics/ partner/ wallets/          older pages, still sample data (banner says so)
 components/
   AppNav.tsx                            nav, network badge, wrong-network banner
@@ -480,16 +506,21 @@ components/
   swap/SwapCard.tsx
   earn/bits.tsx                         what pools, vaults and staking share (amounts, submit, bars, rings)
   pools/                                PoolsList, PoolDetail, RangeChart, AddLiquidity, PositionCard, WhatIf, CreatePool
-  vaults/                               VaultsView, VaultDetail, Example, bits (cards, owners, lock); Leaderboard
+  vaults/                               VaultsView, VaultDetail, Example, bits (cards, owners, lock)
   stake/                                StakeView, GrowthCurve, EpochClock, useStakeHistory
-  launch/LaunchForm.tsx  launch/LaunchFeed.tsx
+  launch/                               LaunchHome, CoinCard, CreateCoin, CurveChart, LaunchProgress, MyTokens;
+                                        job.ts (a launch under way, kept in the browser)
+  nfts/                                 MarketHome, CollectionView, ItemDialog, CreateCollection, MintPanel,
+                                        DeployMarket, NftMedia, bits (tiles, price line, sales); useNftActions
+  leaderboard/                          Leaderboard, Field (one dot for each trader)
   portfolio/                            Portfolio (header, views), Overview, Holdings, Open, Performance,
                                         Activity, AccountTools; PnlCurve, DotMap, bits (rails, marks)
   routing/NetworkRedirect.tsx           redirects that depend on the network shown
   wallet/ConnectButton.tsx
 lib/
   config.ts                             networks, the main/test slots, per-slot node and verification config
-  launch.ts                             token address derivation, launch curve placement, pool costs
+  launch.ts                             token address derivation, launch curve placement and sums, pool costs
+  leaders.ts                            the spot board's sums, its log scale and dot packing
   assets.ts                             verified registry (shared client/server)
   decimal.ts                            exact 18-place decimal arithmetic on strings
   pairs.ts                              canonical pair ↔ URL orientation, book inversion
@@ -511,6 +542,9 @@ lib/
   server/net.ts                         per-network context (config, node client, cache namespace)
   server/node.ts                        typed exchange_* / perp_* / REST client, one per network
   server/launches.ts                    the launch feed
+  server/leaders.ts                     the spot leaderboard, from the trade history
+  server/nfts.ts                        collections, listings and sales
+  server/blocks.ts                      when a block was made
   server/resolve.ts                     segment → asset / token, redirects
   server/markets.ts                     spot + perp market assembly, stats, candles
   server/accounts.ts                    accounts, pools, quotes
@@ -604,7 +638,7 @@ QRDX_MAIN_ASSET_ADDRESSES / QRDX_TEST_…           pinned verified-asset addres
 
 ## 10. Launchpad: community coins
 
-`/launch` creates a coin with a market in two blocks, pump.fun style, for coins
+`/launch/new` creates a coin with a market in two blocks, pump.fun style, for coins
 that are **not** major assets: they are unverified, trade by address, and carry
 the unverified banner everywhere.
 
@@ -625,8 +659,9 @@ Steps 1 and 2 go into the same block. TOKEN_DEPLOY's address is
 returns the nonce it signed with, so the site computes the address and signs
 the pool right away. The node includes a sender's operations in nonce order, so
 the pool sees the token. Step 3 needs the pool's id, which comes from a global
-counter, so it waits for that block. The progress panel tracks receipts,
-checks the token landed at the computed address, and survives a reload.
+counter, so it waits for that block. The progress page (`LaunchProgress`, state in
+`job.ts`) tracks receipts, checks the token landed at the computed address, and
+survives a reload; `/launch` shows a banner while a launch still needs you.
 
 **Why a curve on an ordinary pool.** A concentrated-liquidity position that
 holds only the coin, above the current price, is a bonding curve: each buy
@@ -645,16 +680,20 @@ liquidity position, and they can withdraw it; the launch page says so.
 Creators choose how much of the supply to keep ("Keep for yourself"); the rest
 goes on the curve. The feed shows each coin's supply
 flags, creator, age, price, market cap (in USD when the quote has an index
-price) and 24 h change and volume.
+price), 24 h change and volume, and how much of its curve is bought: read from
+the creator's own position in the pool, so a coin whose creator took it out
+shows none. The curve drawn in the form is what the deposit will really do, for
+the supply, price and range chosen; the one on `/launch` is a made-up coin, and
+says so.
 
-**Gaps.** No images or descriptions: the node's token registry has name and
-symbol only, and the site has no store of its own yet. No "graduation": the
+**Gaps.** Images and descriptions come from the profile service, once the creator
+publishes them (docs/PROFILES.md), not from the form. No "graduation": the
 curve simply runs out at its top price, after which the coin trades on
 whatever liquidity others added.
 
 **Token only, market later.** The form's "Token only" mode sends just the
 `TOKEN_DEPLOY` (gas only, no QRDX for a pool). Once the token exists, "Start its
-market" opens `/launch?token=0x…`, which runs the market half for an existing
+market" opens `/launch/new?token=0x…` (the older `/launch?token=` goes there), which runs the market half for an existing
 token: `CREATE_POOL`, then the curve from a share of the holder's balance. Any
 holder can do this for any token, and coins in the feed without a market link
 to it. On a network with no verified asset to pair against, token-only is the

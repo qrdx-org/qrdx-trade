@@ -137,6 +137,52 @@ export function launchCurve(opts: {
   }
 }
 
+// ── What a curve does to its buyers ───────────────────────────────────────────
+// For reading: floats. What is signed comes from launchCurve and the node's own quote.
+
+/** A curve as its buyers meet it: how many coins it held full, and the price of the first and the last (quote per coin). */
+export interface CurveShape {
+  supply: number
+  from: number
+  to: number
+}
+
+/** Coins sold move 1/√price down evenly, which is what makes the price climb faster the further it goes. */
+const curveL = ({ supply, from, to }: CurveShape) => supply / (1 / Math.sqrt(from) - 1 / Math.sqrt(to))
+
+/** The price once `sold` (0 to 1) of the curve's coins are bought. */
+export function curvePrice(c: CurveShape, sold: number): number {
+  const s = Math.min(1, Math.max(0, sold))
+  return 1 / (1 / Math.sqrt(c.from) - (s * c.supply) / curveL(c)) ** 2
+}
+
+/** What buyers have put in by then, in the quote. */
+export const curveRaised = (c: CurveShape, sold: number): number => curveL(c) * (Math.sqrt(curvePrice(c, sold)) - Math.sqrt(c.from))
+
+/** How much of the curve is bought when the price is `price`. */
+export function curveSold(c: CurveShape, price: number): number {
+  const p = Math.min(c.to, Math.max(c.from, price))
+  return (curveL(c) * (1 / Math.sqrt(c.from) - 1 / Math.sqrt(p))) / c.supply
+}
+
+/** What spending `quote` gets with `sold` of the curve already bought; `fee` is the pool's, taken from what goes in. */
+export function curveBuy(c: CurveShape, quote: number, fee: number, sold = 0): { coins: number; sold: number; price: number; spent: number } {
+  const L = curveL(c)
+  const start = Math.sqrt(curvePrice(c, sold))
+  const root = Math.min(Math.sqrt(c.to), start + (quote * (1 - fee)) / L)
+  const coins = L * (1 / start - 1 / root)
+  return { coins, sold: Math.min(1, sold + coins / c.supply), price: root * root, spent: (L * (root - start)) / (1 - fee) }
+}
+
+/** The curve a pool position is, or null for one that is not (it covers every price). `coin` is the side of the pool the coin is on. */
+export function curveOf(p: { liquidity: string; tick_lower: number; tick_upper: number }, coin: 0 | 1): CurveShape | null {
+  const L = Number(p.liquidity)
+  if (!(L > 0) || p.tick_lower < -800_000 || p.tick_upper > 800_000 || p.tick_upper <= p.tick_lower) return null
+  const [a, b] = [Math.pow(1.0001, p.tick_lower), Math.pow(1.0001, p.tick_upper)]
+  const [from, to] = coin === 0 ? [a, b] : [1 / b, 1 / a]
+  return { supply: L * (1 / Math.sqrt(from) - 1 / Math.sqrt(to)), from, to }
+}
+
 /** A float as a plain decimal string with 15 significant digits (no exponent). */
 export function decimalString(x: number): string {
   if (!Number.isFinite(x) || x <= 0) throw new Error(`Not a positive number: ${x}`)

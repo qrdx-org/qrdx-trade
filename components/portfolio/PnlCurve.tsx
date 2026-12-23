@@ -26,8 +26,9 @@ export interface CurvePoint {
  * Profit and loss over time, on a true time axis: a step after each trade, green over zero and red
  * under it, then dashed to now with open positions at today's price. Every trade is a tick below
  * (up for a buy, down for a sell). Point, drag a finger or use the arrow keys to read any moment.
+ * With `even`, each trade gets the same room instead of each hour, so a burst of trades stays legible.
  */
-export function PnlCurve({ curve, onPoint, className }: { curve: Curve; onPoint: (p: CurvePoint | null) => void; className?: string }) {
+export function PnlCurve({ curve, onPoint, even = false, className }: { curve: Curve; onPoint: (p: CurvePoint | null) => void; even?: boolean; className?: string }) {
   const [box, w] = useWidth<HTMLDivElement>()
   const [at, setAt] = useState<number | null>(null)
   const id = useId()
@@ -44,15 +45,19 @@ export function PnlCurve({ curve, onPoint, className }: { curve: Curve; onPoint:
     const room = (hi - lo) * 0.08
     if (lo < 0) lo -= room
     if (hi > 0) hi += room
-    const x = (t: number) => ((t - curve.from) / Math.max(curve.to - curve.from, 1)) * plot.w
+    const order = new Map<number, number>()
+    if (even) for (const s of stops) if (!order.has(s.t)) order.set(s.t, order.size)
+    const moments = [...order.keys()]
+    const place = (t: number) => order.get(t) ?? Math.max(0, moments.findIndex((m) => m > t) - 1)
+    const x = (t: number) => (even ? place(t) / Math.max(moments.length - 1, 1) : (t - curve.from) / Math.max(curve.to - curve.from, 1)) * plot.w
     const y = (v: number) => TOP + (1 - (v - lo) / (hi - lo)) * plot.h
     const pts = curve.points
     let line = `M${x(pts[0].t).toFixed(1)},${y(pts[0].v).toFixed(1)}`
     for (let i = 1; i < pts.length; i++) line += `H${x(pts[i].t).toFixed(1)}V${y(pts[i].v).toFixed(1)}`
     const last = pts[pts.length - 1]
     const zero = y(0)
-    return { x, y, line, last, zero, area: `${line}V${zero.toFixed(1)}H0Z`, ticks: niceTicks(lo, hi, small ? 3 : 4), times: timeTicks(curve.from, curve.to, small ? 3 : 6) }
-  }, [stops, curve, plot.w, plot.h, small])
+    return { x, y, line, last, zero, area: `${line}V${zero.toFixed(1)}H0Z`, ticks: niceTicks(lo, hi, small ? 3 : 4), times: even ? evenTicks(moments, small ? 2 : 4) : timeTicks(curve.from, curve.to, small ? 3 : 6) }
+  }, [stops, curve, even, plot.w, plot.h, small])
 
   const go = (i: number | null) => {
     setAt(i)
@@ -167,6 +172,14 @@ export function PnlCurve({ curve, onPoint, className }: { curve: Curve; onPoint:
       )}
     </div>
   )
+}
+
+/** Trades to name along an even axis, spread across it, by day when they span more than two. */
+function evenTicks(moments: number[], count: number): { at: number[]; step: number } {
+  const traded = moments.slice(1, -1)
+  const n = Math.min(count, traded.length)
+  const at = Array.from({ length: n }, (_, i) => traded[Math.floor(((i + 0.5) * traded.length) / n)])
+  return { at, step: traded.length > 1 && traded[traded.length - 1] - traded[0] > 2 * 86_400 ? 86_400 : 60 }
 }
 
 /** An axis's dollars: as few digits as say it. */

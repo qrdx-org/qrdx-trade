@@ -6,12 +6,14 @@
  * owns the NFT and the market may still move it. Otherwise it is "stale": buying it would
  * revert, and anyone may clear it.
  *
- * The node has no index of a collection's members, so they are read by id: 1 up to the number
- * minted (the default numbering), plus the ids its mint authority and creator minted by name in
- * their transaction history (`NFT_MINT` with `token_id`). Bounded at MAX_ITEMS a collection.
+ * The node has no index of a collection's members, only of an account's NFTs: a collection is read
+ * by its known holders, then by id for the rest: 1 up to the number minted (the default numbering),
+ * plus the ids its mint authority and creator minted by name in their transaction history
+ * (`NFT_MINT` with `token_id`). Bounded at MAX_ITEMS a collection.
  */
 
 import { accountId, activeListings, decodeMarketLog, listingKey, marketAddress, QRDX_CURRENCY, sameAccount, type ActiveListing, type MarketEvent } from '../nft-market'
+import { blockTimes } from './blocks'
 import { cached } from './cache'
 import { ApiError } from './http'
 import type { Net } from './net'
@@ -20,7 +22,23 @@ import { relayGet } from './relay-service'
 import { isMarketCode } from '../nft-market-code'
 
 const MAX_ITEMS = 2000
+/** On the market's front page: listings shown, collections whose first NFTs are read, and how many of each. */
+const FOR_SALE = 60
+const SHOWN_COLLECTIONS = 12
+const SHOWN_ITEMS = 4
+/** Sales that say when they were, not just which block. */
+const TIMED_SALES = 24
 const REORG_DEPTH = 64
+/**
+ * The node gives a caller 50 calls a second, 100 at once, and charges a batch by the call: a read of
+ * one call per NFT spends a whole page's budget on a small collection and is refused for a larger one.
+ * An account's NFTs come in one call, so they are read by holder first, and only what is left by id:
+ * BY_ID at a time, paced, MAX_BY_ID a page.
+ */
+const HELD = 5000
+const MAX_HOLDERS = 25
+const BY_ID = 40
+const MAX_BY_ID = 400
 
 export interface Currency {
   address: string
@@ -52,6 +70,8 @@ export interface NftSale {
   price: string
   royalty: string
   block: number
+  /** When that was, unix seconds; null for older ones and when the node did not say. */
+  time: number | null
   tx: string
 }
 
@@ -160,6 +180,33 @@ async function memberIds(net: Net, c: NodeNftCollection): Promise<string[]> {
   })
 }
 
+/** Accounts seen holding a collection's NFTs, by account id: who to ask first the next time. */
+const holders = new Map<string, Set<string>>()
+
+/** Every NFT of a collection (see BY_ID), by token id; short of `supply` only when it is too large to read at once. */
+async function members(net: Net, c: NodeNftCollection, events: MarketEvent[]): Promise<NodeNft[]> {
+  return cached(net.key(`nft-members:${c.collection}:${c.minted}:${c.supply}`), 2_000, async () => {
+    const id = net.key(c.collection.toLowerCase())
+    const traded = events.filter((e) => e.collection.toLowerCase() === c.collection.toLowerCase()).flatMap((e) => (e.kind === 'sold' ? [e.buyer, e.seller] : [e.seller]))
+    const named = [c.creator, c.mint_authority].filter((a): a is string => !!a).flatMap((a) => { try { return [accountId(a)] } catch { return [] } })
+    const ask = [...new Set([...named, ...(holders.get(id) ?? []), ...traded])].slice(0, MAX_HOLDERS)
+    const found = new Map<string, NodeNft>()
+    const held = await net.node.batch<NodeNft[]>(ask.map((a) => ({ method: 'exchange_getNftsOf', params: [a, c.collection, HELD] })))
+    for (const n of held.flatMap((h) => h ?? [])) found.set(n.token_id, n)
+    if (found.size < c.supply) {
+      const rest = (await memberIds(net, c)).filter((t) => !found.has(t)).slice(0, MAX_BY_ID)
+      for (let i = 0; i < rest.length; i += BY_ID) {
+        // The first two fit in what the node allows at once; after that, as fast as it refills.
+        if (i >= 2 * BY_ID) await new Promise((r) => setTimeout(r, 800))
+        for (const n of await net.node.batch<NodeNft>(rest.slice(i, i + BY_ID).map((t) => ({ method: 'exchange_getNft', params: [c.collection, t] })))) if (n) found.set(n.token_id, n)
+      }
+    }
+    const all = [...found.values()].sort((a, b) => (BigInt(a.token_id) < BigInt(b.token_id) ? -1 : 1))
+    holders.set(id, new Set(all.map((n) => accountId(n.owner))))
+    return all.slice(0, MAX_ITEMS)
+  })
+}
+
 /** Whether the market may move each NFT: an operator for its owner, or its approved account. */
 async function approvals(net: Net, market: string, items: { collection: string; owner: string; approved: string | null }[]): Promise<boolean[]> {
   const pairs = [...new Set(items.map((i) => `${i.collection.toLowerCase()}|${accountId(i.owner)}`))]
@@ -191,11 +238,13 @@ async function withListings(net: Net, nfts: NodeNft[], listings: Map<string, Act
 }
 
 export async function sales(net: Net, events: MarketEvent[], filter?: (e: MarketEvent) => boolean): Promise<NftSale[]> {
-  const sold = events.filter((e): e is Extract<MarketEvent, { kind: 'sold' }> => e.kind === 'sold' && (!filter || filter(e)))
+  const sold = events
+    .filter((e): e is Extract<MarketEvent, { kind: 'sold' }> => e.kind === 'sold' && (!filter || filter(e)))
+    .sort((a, b) => b.block - a.block || b.index - a.index)
+    .slice(0, 100)
+  const times = await blockTimes(net, sold.slice(0, TIMED_SALES).map((e) => e.block))
   return Promise.all(
     sold
-      .sort((a, b) => b.block - a.block || b.index - a.index)
-      .slice(0, 100)
       .map(async (e) => ({
         collection: e.collection,
         tokenId: e.tokenId,
@@ -205,6 +254,7 @@ export async function sales(net: Net, events: MarketEvent[], filter?: (e: Market
         price: e.price,
         royalty: e.royalty,
         block: e.block,
+        time: times.get(e.block) ?? null,
         tx: e.tx,
       }))
   )
@@ -226,30 +276,56 @@ function stats(items: NftItem[] | null, events: MarketEvent[], collectionAddress
   }
 }
 
-/** Every collection with its market stats (listings counted as recorded; liveness is per page). */
+/** What can be bought now, newest listing first: only listings that would settle, so only NFTs their sellers still hold. */
+function forSale(net: Net, listings: Map<string, ActiveListing>): Promise<NftItem[]> {
+  const newest = [...listings.values()].sort((a, b) => b.block - a.block).slice(0, FOR_SALE)
+  return cached(net.key(`nft-for-sale:${newest.map((l) => `${listingKey(l.collection, l.tokenId)}@${l.block}`).join()}`), 5_000, async () => {
+    const sellers = [...new Set(newest.map((l) => `${l.seller}|${l.collection}`))]
+    const held = await net.node.batch<NodeNft[]>(sellers.map((k) => ({ method: 'exchange_getNftsOf', params: [...k.split('|'), HELD] })))
+    const at = new Map(held.flatMap((h) => h ?? []).map((n) => [listingKey(n.collection, n.token_id), n]))
+    const nfts = newest.map((l) => at.get(listingKey(l.collection, l.tokenId))).filter((n): n is NodeNft => !!n)
+    return (await withListings(net, nfts, listings)).filter((i) => i.listing?.live)
+  })
+}
+
+/** A few of each collection's own NFTs (their metadata URIs), to show it by: the first ones minted. A read that fails is tried again the next time. */
+async function samples(net: Net, list: NodeNftCollection[]): Promise<Map<string, string[]>> {
+  const shown = [...list].sort((a, b) => b.supply - a.supply).slice(0, SHOWN_COLLECTIONS)
+  const load = async () => {
+    const asked = shown.flatMap((c) => Array.from({ length: Math.min(c.minted, SHOWN_ITEMS) }, (_, i) => ({ c: c.collection, id: String(i + 1) })))
+    const got = await net.node.batch<NodeNft>(asked.map((a) => ({ method: 'exchange_getNft', params: [a.c, a.id] })))
+    const out = new Map<string, string[]>()
+    got.forEach((n, i) => n?.uri && out.set(asked[i].c, [...(out.get(asked[i].c) ?? []), n.uri]))
+    return out
+  }
+  return cached(net.key(`nft-samples:${shown.map((c) => `${c.collection}:${Math.min(c.minted, SHOWN_ITEMS)}`).join()}`), 300_000, load).catch(() => new Map())
+}
+
+/** Every collection with its market stats (listings counted as recorded), what is for sale now, and the latest sales. */
 export async function marketOverview(net: Net) {
   const [list, events] = await Promise.all([collections(net), marketEvents(net)])
   const listings = activeListings(events)
+  const [market, art, selling, sold] = await Promise.all([nftMarket(net), samples(net, list), forSale(net, listings), sales(net, events)])
   return {
-    market: await nftMarket(net),
-    collections: list.map((c) => ({ ...c, stats: stats(null, events, c.collection, listings) })),
-    sales: await sales(net, events),
+    market,
+    collections: list.map((c) => ({ ...c, stats: stats(null, events, c.collection, listings), samples: art.get(c.collection) ?? [] })),
+    forSale: market ? selling : [],
+    sales: sold,
   }
 }
 
 /** One collection: its members, each with its live or stale listing, its stats and sales. */
 export async function collectionPage(net: Net, address: string) {
   const c = await collection(net, address)
-  const [ids, events] = await Promise.all([memberIds(net, c), marketEvents(net)])
-  const nfts = (await net.node.batch<NodeNft>(ids.map((id) => ({ method: 'exchange_getNft', params: [c.collection, id] })))).filter((n): n is NodeNft => !!n)
-  nfts.sort((a, b) => Number(BigInt(a.token_id) - BigInt(b.token_id)))
+  const events = await marketEvents(net)
+  const nfts = await members(net, c, events)
   const listings = activeListings(events)
   const items = await withListings(net, nfts, listings)
   return {
     market: await nftMarket(net),
     collection: c,
     items,
-    truncated: c.minted > MAX_ITEMS,
+    truncated: nfts.length < c.supply,
     stats: stats(items, events, c.collection, listings),
     sales: await sales(net, events, (e) => e.collection.toLowerCase() === c.collection.toLowerCase()),
   }
@@ -266,12 +342,14 @@ export async function itemPage(net: Net, address: string, tokenId: string) {
   const history = events
     .filter((e) => e.collection.toLowerCase() === c.collection.toLowerCase() && e.tokenId === tokenId)
     .sort((a, b) => b.block - a.block || b.index - a.index)
+  const times = await blockTimes(net, [n.minted_height, ...history.slice(0, TIMED_SALES).map((e) => e.block)])
   return {
     market: await nftMarket(net),
     collection: c,
     item,
+    mintedAt: times.get(n.minted_height) ?? null,
     history: await Promise.all(
-      history.map(async (e) => ({ ...e, currency: 'currency' in e ? await currency(net, e.currency) : null }))
+      history.map(async (e) => ({ ...e, time: times.get(e.block) ?? null, currency: 'currency' in e ? await currency(net, e.currency) : null }))
     ),
   }
 }

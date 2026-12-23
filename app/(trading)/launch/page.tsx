@@ -1,13 +1,12 @@
-import { Suspense } from 'react'
 import type { Metadata } from 'next'
-import { LaunchPage } from '@/components/launch/LaunchPage'
+import { redirect } from 'next/navigation'
+import { LaunchHome } from '@/components/launch/LaunchHome'
 
 export const metadata: Metadata = { title: 'Launch · QRDX Trade' }
 
-export default function Launch() {
-  return (
-    <Suspense>
-      <LaunchPage />
-    </Suspense>
-  )
+export default async function Launch({ searchParams }: { searchParams: Promise<{ token?: string | string[] }> }) {
+  // The form was here before it had a page of its own.
+  const { token } = await searchParams
+  if (typeof token === 'string') redirect(`/launch/new?token=${encodeURIComponent(token)}`)
+  return <LaunchHome />
 }

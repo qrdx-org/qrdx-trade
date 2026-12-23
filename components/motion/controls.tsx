@@ -229,20 +229,20 @@ export function Collapse({ open, children, className }: { open: boolean; childre
 }
 
 /** A titled section that opens in place, with a summary of what it holds while closed. */
-export function Disclosure({ title, summary, children, defaultOpen = false }: { title: ReactNode; summary?: ReactNode; children: ReactNode; defaultOpen?: boolean }) {
+export function Disclosure({ title, summary, children, defaultOpen = false, card = false }: { title: ReactNode; summary?: ReactNode; children: ReactNode; defaultOpen?: boolean; card?: boolean }) {
   const [open, setOpen] = useState(defaultOpen)
   const id = useId()
   return (
-    <div>
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)} className="flex w-full items-center justify-between py-1 text-xs text-muted-foreground transition-colors hover:text-foreground">
+    <div className={cn(card && 'rounded-xl border transition-colors hover:border-foreground/25')}>
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)} className={cn('flex w-full items-center justify-between gap-4 text-left transition-colors', card ? 'min-h-12 rounded-xl px-4 text-sm' : 'py-1 text-xs text-muted-foreground hover:text-foreground')}>
         <span>{title}</span>
         <span className="flex items-center gap-1.5">
-          {!open && summary && <span className="num text-foreground/80">{summary}</span>}
+          {!open && summary && <span className={cn('num', card ? 'text-right text-[13px] text-muted-foreground' : 'text-foreground/80')}>{summary}</span>}
           <ChevronDown className={cn('h-3.5 w-3.5 transition-transform duration-500 ease-out-expo', open && 'rotate-180')} />
         </span>
       </button>
       <div id={id}>
-        <Collapse open={open} className="pt-2">
+        <Collapse open={open} className={card ? 'px-4 pb-5 pt-2' : 'pt-2'}>
           {children}
         </Collapse>
       </div>
