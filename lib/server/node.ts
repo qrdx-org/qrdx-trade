@@ -865,13 +865,16 @@ export function createNodeClient(cfg: ServerConfig) {
     /** Chain height (last block). REST, because the eth_* namespace is optional on a node. */
     height: async (): Promise<number> => (await rest<{ height: number }>(cfg, '/get_status')).height,
     /**
-     * A block's epoch, from its header (`/get_block`, not cost-limited). The header is stored
-     * as a Python dict repr; null for genesis or a header without one.
+     * A block's epoch and slot, from its header (`/get_block`, not cost-limited). The header is
+     * stored as a Python dict repr; null for genesis or a header without them.
      */
-    blockEpoch: async (height: number): Promise<number | null> => {
+    blockClock: async (height: number): Promise<{ epoch: number | null; slot: number | null }> => {
       const r = await rest<{ block?: { content?: string | null } }>(cfg, `/get_block?block=${Math.max(0, height)}`)
-      const m = /['"]epoch['"]:\s*(\d+)/.exec(r.block?.content ?? '')
-      return m ? Number(m[1]) : null
+      const read = (k: string) => {
+        const m = new RegExp(`['"]${k}['"]:\\s*(\\d+)`).exec(r.block?.content ?? '')
+        return m ? Number(m[1]) : null
+      }
+      return { epoch: read('epoch'), slot: read('slot') }
     },
     /** Blocks from `start` (inclusive), ascending, with their exchange sections. */
     blocks: (start: number, limit: number) =>

@@ -4,17 +4,17 @@ import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { ChevronDown } from 'lucide-react'
-import { Eyebrow, PageHeader } from '@/components/motion'
+import { Chip, Line, PANEL, showPrice, typedAmount } from '@/components/earn/bits'
+import { PageHeader, WRAP } from '@/components/motion'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { TokenPicker } from '@/components/swap/SwapCard'
-import { TokenBadge } from '@/components/trade/TokenBadge'
+import { PairBadge, TokenBadge } from '@/components/trade/TokenBadge'
 import { ConnectButton } from '@/components/wallet/ConnectButton'
 import { dec, isAmount } from '@/lib/decimal'
 import { apiGet, useApi } from '@/lib/hooks/useApi'
 import { FEE_TIERS, PoolType, canonicalInitialPrice, poolTypes } from '@/lib/launch'
 import { useFeatures } from '@/lib/hooks/useFeatures'
-import type { ApiAsset } from '@/lib/types'
+import type { ApiAsset, IndexPrice } from '@/lib/types'
 import type { PoolRow } from '@/components/pools/PoolsList'
 import { useNet, useWallet } from '@/lib/wallet/WalletContext'
 import { cn } from '@/lib/utils'
@@ -49,6 +49,8 @@ export function CreatePool() {
   const B = find(b)
   const existing = useApi<{ pools: PoolRow[] }>(A && B && A.segment !== B.segment ? `${apiBase}/pools?base=${A.segment}&quote=${B.segment}` : null)
   const taken = (existing.data?.pools ?? []).some((p) => p.feeTier === feeTier)
+  const prices = useApi<{ prices: Record<string, IndexPrice | null> }>(A && B && A.segment !== B.segment ? `${apiBase}/prices?assets=${A.segment},${B.segment}` : null, 60_000)
+  const [priceA, priceB] = [A, B].map((x) => (x && prices.data?.prices[x.segment.toLowerCase()]) || null)
   const poolCosts = poolTypes(features.costs)
   const cost = poolCosts.find((p) => p.type === poolType)!
 
@@ -66,11 +68,11 @@ export function CreatePool() {
   }, [tx, poolId, apiBase])
 
   const problem = (() => {
-    if (!A || !B) return 'Choose two tokens.'
-    if (A.segment === B.segment) return 'Choose two different tokens.'
-    if (taken) return 'A pool with this fee tier already exists for the pair.'
-    if (!isAmount(price) || dec(price) <= 0n) return `Enter the starting price of 1 ${A.symbol} in ${B.symbol}.`
-    if (!cost.qrdx) return 'Reading what a pool costs on this network…'
+    if (!A || !B) return 'Choose two tokens'
+    if (A.segment === B.segment) return 'Choose two different tokens'
+    if (taken) return 'This pool already exists'
+    if (!isAmount(price) || dec(price) <= 0n) return 'Enter a starting price'
+    if (!cost.qrdx) return 'Reading the cost…'
     return null
   })()
 
@@ -101,91 +103,151 @@ export function CreatePool() {
     }
   }
 
+  const rate = FEE_TIERS.find((f) => f.tier === feeTier)!.rate
+  const publicPrice = priceA && priceB && Number(priceB.price) > 0 ? Number(priceA.price) / Number(priceB.price) : null
+  const off = publicPrice && Number(price) > 0 ? Number(price) / publicPrice - 1 : null
+
   return (
-    <main>
-      <PageHeader back={{ href: '/pools', label: 'Pools' }} title={[{ text: 'Open a' }, { text: 'market', serif: true }]} text={<>This creates the pool and the pair’s order book. Add liquidity from the pool’s page once it exists. To launch a new coin with a market in one go, use <Link href="/launch" className="text-foreground underline decoration-foreground/25 underline-offset-4 transition-colors hover:decoration-foreground">Launch</Link>.</>} />
-      <section className="mx-auto mt-10 w-[calc(100%-2rem)] max-w-lg rounded-xl border bg-card p-5 sm:p-6">
-        <Eyebrow>Pair</Eyebrow>
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          {(
-            [
-              ['a', A],
-              ['b', B],
-            ] as const
-          ).map(([k, asset]) => (
-            <button key={k} onClick={() => setPicking(k)} className="press flex h-12 items-center gap-2 rounded-lg border px-3 text-sm hover:border-foreground/30">
-              <TokenBadge asset={asset} size="sm" />
-              <span className="truncate">{asset?.symbol ?? 'Select token'}</span>
-              <ChevronDown className="ml-auto h-3.5 w-3.5 text-muted-foreground" />
-            </button>
-          ))}
-        </div>
-        {[A, B].filter((x) => x && !x.verified).map((x) => (
-          <p key={x!.segment} className="mt-1 text-[11px] text-warn">
-            {x!.symbol} is unverified: {x!.address}
-          </p>
-        ))}
+    <main className="pb-8">
+      <PageHeader
+        back={{ href: '/pools', label: 'Pools' }}
+        title={[{ text: 'Open a' }, { text: 'market', serif: true }]}
+        text={
+          <>
+            Four choices make a pool, and the pair’s order book with it. To launch a new coin with its market in one go, use{' '}
+            <Link href="/launch" className="text-foreground underline decoration-foreground/25 underline-offset-4 transition-colors hover:decoration-foreground">
+              Launch
+            </Link>
+            .
+          </>
+        }
+      />
+      <div className={cn(WRAP, 'mt-10 grid grid-cols-1 items-start gap-10 lg:mt-14 lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-16')}>
+        <div className="space-y-14">
+          <Part n={1} title="Which two tokens?" text="The first is what is being priced, the second is what it is priced in.">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {(
+                [
+                  ['a', A, 'Priced'],
+                  ['b', B, 'Priced in'],
+                ] as const
+              ).map(([k, asset, label]) => (
+                <button key={k} type="button" onClick={() => setPicking(k)} className="press flex items-center gap-3.5 rounded-2xl border bg-card p-4 text-left hover:border-foreground/30">
+                  <TokenBadge asset={asset} size="lg" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-xs text-muted-foreground">{label}</span>
+                    <span className="block truncate text-[17px] font-medium tracking-tight">{asset?.symbol ?? 'Choose a token'}</span>
+                  </span>
+                  <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+                </button>
+              ))}
+            </div>
+            {[A, B]
+              .filter((x) => x && !x.verified)
+              .map((x) => (
+                <p key={x!.segment} className="mt-3 text-xs text-warn">
+                  {x!.symbol} is unverified: <span className="break-all font-mono">{x!.address}</span>
+                </p>
+              ))}
+          </Part>
 
-        <Eyebrow className="mt-6">Fee tier</Eyebrow>
-        <div className="mt-3 grid grid-cols-4 gap-2" role="radiogroup" aria-label="Fee tier">
-          {FEE_TIERS.map((f) => {
-            const exists = (existing.data?.pools ?? []).some((p) => p.feeTier === f.tier)
-            return (
-              <button
-                key={f.tier}
-                type="button"
-                role="radio"
-                aria-checked={feeTier === f.tier}
-                onClick={() => setFeeTier(f.tier)}
-                title={exists ? 'Already exists' : undefined}
-                className={cn('press num h-10 rounded-lg border text-[13px]', feeTier === f.tier ? 'border-foreground font-medium' : 'text-muted-foreground hover:border-foreground/30 hover:text-foreground', exists && 'line-through')}
-              >
-                {f.rate}
-              </button>
-            )
-          })}
+          <Part n={2} title="What does a swap cost?" text="A higher fee pays more for each swap, and wins fewer of them.">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" role="radiogroup" aria-label="Fee">
+              {FEE_TIERS.map((f) => {
+                const exists = (existing.data?.pools ?? []).find((p) => p.feeTier === f.tier)
+                return (
+                  <Choice key={f.tier} on={feeTier === f.tier} onPick={() => setFeeTier(f.tier)} disabled={!!exists}>
+                    <span className="num block text-xl font-medium tracking-[-0.03em]">{f.rate}</span>
+                    <span className="mt-1 block text-xs leading-snug text-muted-foreground">{exists ? 'Already open' : FOR[f.tier]}</span>
+                  </Choice>
+                )
+              })}
+            </div>
+            {taken && (
+              <p className="mt-3 text-[13px] text-muted-foreground">
+                This pair already has a {rate} pool.{' '}
+                <Link href={`/pools/${existing.data!.pools.find((p) => p.feeTier === feeTier)!.poolId}`} className="text-foreground underline decoration-foreground/25 underline-offset-4 hover:decoration-foreground">
+                  Add liquidity to it
+                </Link>{' '}
+                instead, or pick another fee.
+              </p>
+            )}
+          </Part>
+
+          <Part n={3} title="Where does the price start?" text="Set it with care. The first liquidity goes in at this price, and if it is off, traders take the difference from whoever provided it.">
+            <div className="field rounded-2xl px-5 py-4">
+              <label htmlFor="start-price" className="text-xs text-muted-foreground">
+                1 {A?.symbol ?? 'token'} costs
+              </label>
+              <div className="flex items-center gap-3">
+                <input id="start-price" value={price} onChange={(e) => setPrice(typedAmount(e.target.value))} inputMode="decimal" autoComplete="off" placeholder="0" className="num min-w-0 flex-1 bg-transparent py-1 text-[28px] font-medium tracking-[-0.03em] placeholder:text-muted-foreground/50" />
+                <span className="flex items-center gap-2 text-[15px] font-medium">
+                  <TokenBadge asset={B} size="sm" /> {B?.symbol ?? ''}
+                </span>
+              </div>
+              {Number(price) > 0 && A && B && (
+                <p className="num mt-1 text-xs text-muted-foreground">
+                  1 {B.symbol} = {showPrice(1 / Number(price))} {A.symbol}
+                </p>
+              )}
+            </div>
+            {publicPrice !== null && (
+              <p className="num mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-muted-foreground">
+                Elsewhere it is about {showPrice(publicPrice)} {B!.symbol}
+                {off !== null && Math.abs(off) > 0.02 && <span className="text-warn">Yours is {Math.abs(off * 100).toFixed(Math.abs(off) < 0.1 ? 1 : 0)}% {off > 0 ? 'above' : 'below'}</span>}
+                <Chip onClick={() => setPrice(showPrice(publicPrice).replace(/,/g, ''))}>Use it</Chip>
+              </p>
+            )}
+          </Part>
+
+          <Part n={4} title="How do you back it?" text="Opening a pool costs QRDX. You choose whether you can get it back.">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="radiogroup" aria-label="How to pay for the pool">
+              {poolCosts.map((p) => (
+                <Choice key={p.type} on={poolType === p.type} onPick={() => setPoolType(p.type)}>
+                  <span className="block text-[17px] font-medium tracking-tight">{p.label}</span>
+                  <span className="mt-1.5 block text-[13px] leading-relaxed text-muted-foreground">{p.detail}</span>
+                </Choice>
+              ))}
+            </div>
+          </Part>
         </div>
 
-        <label className="mt-6 block">
-          <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">Starting price: 1 {A?.symbol ?? 'A'} =</span>
-          <div className="mt-3 flex items-center gap-2">
-            <Input value={price} onChange={(e) => setPrice(e.target.value.trim())} inputMode="decimal" className="tabular" />
-            <span className="text-sm">{B?.symbol ?? 'B'}</span>
+        <aside className={PANEL}>
+          <div className="flex items-center gap-3">
+            <PairBadge base={A} quote={B} size="lg" />
+            <div>
+              <p className="text-[17px] font-medium tracking-tight">
+                {A?.symbol ?? '…'}/{B?.symbol ?? '…'}
+              </p>
+              <p className="text-[13px] text-muted-foreground">Your new pool</p>
+            </div>
           </div>
-          <span className="mt-1 block text-[11px] text-muted-foreground">
-            Set it carefully: the first liquidity is added at this price, and arbitrage corrects a wrong one at the first
-            provider&apos;s expense.
-          </span>
-        </label>
-
-        <Eyebrow className="mt-6">Pool cost</Eyebrow>
-        <div className="mt-3 space-y-2">
-          {poolCosts.map((p) => (
-            <label key={p.type} className={cn('flex cursor-pointer gap-3 rounded-lg border p-3 text-xs transition-colors hover:border-foreground/30', poolType === p.type && 'border-foreground')}>
-              <input type="radio" className="mt-0.5 accent-[hsl(var(--foreground))]" checked={poolType === p.type} onChange={() => setPoolType(p.type)} />
-              <span>
-                <span className="text-[13px] font-medium">{p.label}</span>
-                <span className="mt-0.5 block leading-relaxed text-muted-foreground">{p.detail}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-
-        <div className="mt-7">
-          {!w.trader ? (
-            <ConnectButton className="h-12 w-full justify-center text-[15px]" />
-          ) : poolId ? (
-            <Button className="h-12 w-full text-[15px]" asChild>
-              <Link href={`/pools/${poolId}`}>Add liquidity to the new pool</Link>
-            </Button>
-          ) : (
-            <Button className="h-12 w-full text-[15px]" disabled={!!problem || busy || !!tx || !w.rightNetwork} onClick={submit}>
-              {busy ? 'Confirm in wallet…' : tx ? 'Waiting for the block…' : problem ?? `Create pool · ${Number(cost.qrdx).toLocaleString('en-US')} QRDX`}
-            </Button>
-          )}
-        </div>
-        {msg && <p className={cn('mt-2 text-xs', msg.ok ? 'text-bid' : 'text-ask')}>{msg.text}</p>}
-      </section>
+          <dl className="mt-6 border-y border-foreground/[0.07] py-2">
+            <Line k="Fee on each swap">{rate}</Line>
+            <Line k="To people with liquidity">70% of it</Line>
+            <Line k="To you, for opening it">15% of it</Line>
+            <Line k="Starting price">{Number(price) > 0 && B ? `${showPrice(Number(price))} ${B.symbol}` : '—'}</Line>
+            <Line k={poolType === 'SUBSIDIZED' ? 'You burn' : 'You stake'} strong>
+              {cost.qrdx ? `${Number(cost.qrdx).toLocaleString('en-US')} QRDX` : '—'}
+            </Line>
+          </dl>
+          <div className="mt-6">
+            {!w.trader ? (
+              <ConnectButton className="h-12 w-full justify-center text-[15px]" />
+            ) : poolId ? (
+              <Button className="h-12 w-full text-[15px]" asChild>
+                <Link href={`/pools/${poolId}`}>Add the first liquidity</Link>
+              </Button>
+            ) : (
+              <Button className="h-12 w-full text-[15px]" disabled={!!problem || busy || !!tx || !w.rightNetwork} onClick={submit}>
+                {busy ? 'Confirm in wallet…' : tx ? 'Waiting for the block…' : (problem ?? 'Open the pool')}
+              </Button>
+            )}
+          </div>
+          {msg && <p className={cn('mt-3 text-xs leading-relaxed', msg.ok ? 'text-muted-foreground' : 'text-ask')}>{msg.text}</p>}
+          <p className="mt-3 text-xs leading-relaxed text-muted-foreground">It opens empty. You add liquidity on its own page, once the block has it.</p>
+        </aside>
+      </div>
 
       <TokenPicker
         open={picking !== null}
@@ -198,5 +260,30 @@ export function CreatePool() {
         }}
       />
     </main>
+  )
+}
+
+const FOR: Record<number, string> = { 100: 'Two dollars', 500: 'Pairs that move together', 3000: 'Most pairs', 10000: 'New or rare coins' }
+
+function Part({ n, title, text, children }: { n: number; title: string; text: string; children: React.ReactNode }) {
+  return (
+    <section>
+      <div className="flex gap-4">
+        <span className="num mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full border border-foreground/20 text-[13px]">{n}</span>
+        <div>
+          <h2 className="text-[1.3rem] font-medium leading-tight tracking-[-0.03em]">{title}</h2>
+          <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-muted-foreground">{text}</p>
+        </div>
+      </div>
+      <div className="mt-6 sm:pl-11">{children}</div>
+    </section>
+  )
+}
+
+function Choice({ on, onPick, disabled, children }: { on: boolean; onPick: () => void; disabled?: boolean; children: React.ReactNode }) {
+  return (
+    <button type="button" role="radio" aria-checked={on} disabled={disabled} onClick={onPick} className={cn('press flex flex-col items-start justify-start rounded-2xl border bg-card p-4 text-left transition-[border-color,box-shadow] duration-300 disabled:opacity-45', on ? 'border-foreground shadow-[inset_0_0_0_1px_hsl(var(--foreground))]' : 'hover:border-foreground/30')}>
+      {children}
+    </button>
   )
 }

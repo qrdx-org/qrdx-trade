@@ -67,13 +67,12 @@ function Head({ href, name, sub, long, pnl, percent, unit }: { href: string; nam
 }
 
 /** A perps position: what it has made, and the prices that matter to it on one line. */
-export function PerpCard({ id, account, readOnly }: { id: string; account: AccountResponse; readOnly: boolean }) {
+export function PerpCard({ id, account, readOnly, unit = collateralLabel(account) }: { id: string; account: AccountResponse; readOnly: boolean; unit?: string }) {
   const { trading } = useFeatures()
   const p = account.perp!.positions[id]
   const long = dec(p.size) > 0n
   const size = p.size.replace('-', '')
   const margin = dec(p.leverage) > 0n ? div(mul(dec(p.entry_price), dec(size)), dec(p.leverage)) : 0n
-  const unit = collateralLabel(account)
   const waiting = (account.triggers ?? []).filter((t) => t.kindOf === 'perp' && t.market === id && t.size === 'position')
   return (
     <article className={TILE}>

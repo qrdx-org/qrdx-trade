@@ -1,576 +1,561 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Loader2, XCircle } from 'lucide-react'
-import { Feature, PageHeader, Stats } from '@/components/motion'
-import { Button } from '@/components/ui/button'
+import { useMemo, useState, type ReactNode } from 'react'
+import { ArrowDownLeft, ArrowUpRight } from 'lucide-react'
+import { AmountField, How, Line, PANEL, partOf, Ring, SendError, SplitBar, Submit, useNow, useOnLanded, useSend } from '@/components/earn/bits'
+import { Nothing, PageHeader, Pill, Segment, Shimmer, Slider, spotlight, Stats, WRAP } from '@/components/motion'
+import { Section } from '@/components/portfolio/bits'
+import { EpochClock, useClock } from '@/components/stake/EpochClock'
+import { GrowthCurve } from '@/components/stake/GrowthCurve'
+import { useStakeHistory, type StakeHistory } from '@/components/stake/useStakeHistory'
 import { ExplorerLink } from '@/components/trade/ExplorerLink'
-import { TradeGate } from '@/components/trade/TradeGate'
-import { cmp, dec, div, mul, round, str } from '@/lib/decimal'
+import { TokenBadge } from '@/components/trade/TokenBadge'
+import { Button } from '@/components/ui/button'
+import { cmp, dec, isAmount, mul, round, str } from '@/lib/decimal'
+import { along, delegatorBps, epochsPerYear, span, stakeAfter } from '@/lib/earn'
 import { compact } from '@/lib/format'
-import { apiGet, useApi } from '@/lib/hooks/useApi'
+import { useApi } from '@/lib/hooks/useApi'
 import { useFeatures } from '@/lib/hooks/useFeatures'
-import { explainNodeError } from '@/lib/reserve'
 import { useNet, useWallet } from '@/lib/wallet/WalletContext'
 import { cn } from '@/lib/utils'
-import { useStakeHistory, type StakeHistory } from '@/components/stake/useStakeHistory'
 
 // ─── API shapes (app/api/[version]/staking) ──────────────────────────────────────
 
 interface Pool {
-  validator: string
   commission_bps: number
   next_commission_bps: number | null
   value: string
   total_shares: string
   share_price: string
   delegators: number
-  warming_up: string
 }
-
 interface Validator {
   address: string
   status: string
   stake: string
-  effective_stake: string
   delegated: string
   weight: string
-  earned: string
-  activation_epoch: number | null
   exit_epoch: number | null
   slashed: boolean
   pool: Pool | null
   commissionBps: number
 }
-
 interface Staking {
   validators: Validator[]
-  params: {
-    reward_rate_bps_per_year: number
-    default_commission_bps: number
-    min_delegation: string
-    min_validator_stake: string
-    warmup_epochs: number
-    unbonding_epochs: number
-    withdrawal_delay_epochs: number
-  }
+  params: { reward_rate_bps_per_year: number; min_delegation: string; warmup_epochs: number; unbonding_epochs: number; withdrawal_delay_epochs: number }
   clock: { slotMs: number; slotsPerEpoch: number; epochMs: number } | null
-  height: number | null
   epoch: number | null
+  slotInEpoch: number | null
 }
-
+interface Stake {
+  validator: string
+  shares: string
+  value: string
+  warming_up: { amount: string; active_from_epoch: number }[]
+}
+interface Payout {
+  id: number
+  kind: string
+  amount: string
+  due_epoch: number
+  validator: string
+}
 interface Mine {
-  stakes: { validator: string; shares: string; value: string; warming_up: { amount: string; active_from_epoch: number }[] }[]
-  payouts: { id: number; kind: string; amount: string; due_epoch: number; validator: string }[]
+  stakes: Stake[]
+  payouts: Payout[]
   /** Spendable QRDX of the post-quantum account (what a delegation spends). */
   balance: string | null
 }
 
-type Stage = { kind: 'signing' | 'block' | 'done' | 'failed' | 'unconfirmed'; label: string; tx?: string; error?: string; since?: number }
-
-/**
- * A block comes every 250 ms, so a receipt normally exists within a couple of seconds. The
- * node writes none for an operation it refused before running it (no QRDX for gas, say).
- */
-const RECEIPT_WAIT_MS = 30_000
 /** Kept back on "Max" so the delegation can still pay its gas (gas limit × price is well under this). */
 const GAS_RESERVE = '0.01'
-const AMOUNT_RE = /^\d+(\.\d{1,18})?$/
+/** What the curve shows until an amount is entered. */
+const SAMPLE = 1000
+const YEARS = ['1', '3', '5', '10'] as const
 
 const short = (a: string) => `${a.slice(0, 8)}…${a.slice(-6)}`
 const pct = (bps: number) => `${(bps / 100).toFixed(2)}%`
 const qrdx = (v: string | null | undefined, places = 4) => (v == null ? '—' : Number(round(v, places, 'down')).toLocaleString('en-US', { maximumFractionDigits: places }))
-
-/** A span of epochs as time, at the network's epoch length. */
-function epochsAsTime(epochs: number, epochMs: number | undefined): string {
-  if (!epochMs) return `${epochs.toLocaleString()} epochs`
-  const s = Math.max(0, Math.round((epochs * epochMs) / 1000))
-  if (s < 90) return `${s} s`
-  if (s < 5400) return `${Math.round(s / 60)} min`
-  if (s < 172_800) return `${(s / 3600).toFixed(1)} h`
-  return `${(s / 86_400).toFixed(1)} days`
-}
-
-/** What a delegator earns a year: the staking rate on the pool, less the validator's commission. */
-const delegatorBps = (rateBps: number, commissionBps: number) => (rateBps * (10_000 - commissionBps)) / 10_000
+/** A small figure to three places that count. */
+const little = (n: number) => (n === 0 ? '0' : n >= 100 ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(+n.toPrecision(3)))
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+const open = (v: Validator) => v.status === 'active' && !v.slashed
+const sum = (xs: { amount: string }[]) => xs.reduce((n, x) => n + dec(x.amount), 0n)
+/** A moment as a person places it: a clock time today, a day further out. */
+const moment = (ms: number, now: number) => new Date(ms).toLocaleString([], ms - now < 20 * 3_600_000 ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric' })
 
 export function StakeView() {
-  const { apiBase, network, slot } = useNet()
+  const { apiBase, network } = useNet()
   const w = useWallet()
-  const { costs } = useFeatures()
   const staking = useApi<Staking>(`${apiBase}/staking`, 10_000)
   const mine = useApi<Mine>(w.trader ? `${apiBase}/staking/${w.trader}` : null, 8_000)
+  useOnLanded(staking.refresh)
+  useOnLanded(mine.refresh)
   // Re-read when the stake changes (a delegation landed), not on every poll.
   const history = useStakeHistory(w.trader, mine.data?.stakes.map((x) => `${x.validator}:${x.shares}`).join(',') ?? null)
-  const [selected, setSelected] = useState<string | null>(null)
+  const [picked, setPicked] = useState<string | null>(null)
   const [amount, setAmount] = useState('')
-  const [stage, setStage] = useState<Stage | null>(null)
+  const [years, setYears] = useState<(typeof YEARS)[number]>('5')
+  const [tab, setTab] = useState<'in' | 'out'>('in')
 
   const s = staking.data
-  const validators = useMemo(() => [...(s?.validators ?? [])].sort((a, b) => Number(b.weight) - Number(a.weight)), [s])
-  const eligible = validators.filter((v) => v.status === 'active' && !v.slashed)
-  const chosen = validators.find((v) => v.address === selected) ?? eligible[0] ?? null
-  useEffect(() => {
-    if (!selected && eligible[0]) setSelected(eligible[0].address)
-  }, [selected, eligible])
-
+  const validators = useMemo(() => [...(s?.validators ?? [])].sort((a, b) => Number(open(b)) - Number(open(a)) || Number(b.weight) - Number(a.weight)), [s])
+  const able = validators.filter(open)
+  const chosen = able.find((v) => v.address === picked) ?? able[0] ?? null
   const rate = s?.params.reward_rate_bps_per_year ?? 0
+  const bps = chosen ? delegatorBps(rate, chosen.commissionBps) : 0
+  const best = able.length ? Math.max(...able.map((v) => delegatorBps(rate, v.commissionBps))) : null
+  const uneven = new Set(able.map((v) => v.commissionBps)).size > 1
   const epochMs = s?.clock?.epochMs
-  const totalDelegated = validators.reduce((sum, v) => sum + Number(v.delegated), 0)
-  const totalWeight = validators.filter((v) => v.status === 'active').reduce((sum, v) => sum + Number(v.weight), 0)
-  const unbondEpochs = s ? s.params.unbonding_epochs + s.params.withdrawal_delay_epochs : 0
-
-  // ── Delegate form ──
-  const balance = mine.data?.balance ?? null
-  const min = s?.params.min_delegation ?? '1'
-  const problem = !chosen
-    ? 'No active validator to delegate to'
-    : !amount
-      ? 'Enter an amount'
-      : !AMOUNT_RE.test(amount)
-        ? 'A number, at most 18 decimals'
-        : cmp(dec(amount), dec(min)) < 0
-          ? `At least ${min} QRDX`
-          : balance != null && cmp(dec(amount), dec(balance)) > 0
-            ? 'More than your balance'
-            : null
-  const yearly = !problem && chosen ? str(div(mul(dec(amount), dec(delegatorBps(rate, chosen.commissionBps))), dec(10_000))) : null
-  // Gas, and the fee reserve where the network keeps one (lib/reserve.ts).
-  const keep = costs.feeReserveQrdx && dec(costs.feeReserveQrdx) > dec(GAS_RESERVE) ? costs.feeReserveQrdx : GAS_RESERVE
-  const max = balance != null ? str(dec(balance) > dec(keep) ? dec(balance) - dec(keep) : 0n) : null
-
-  const submit = async (op: 'STAKE_DELEGATE' | 'STAKE_UNDELEGATE', params: Record<string, string>, label: string) => {
-    setStage({ kind: 'signing', label })
-    try {
-      const { txHash } = await w.sendExchange({ op, params, label })
-      setStage({ kind: 'block', label, tx: txHash, since: Date.now() })
-    } catch (e) {
-      setStage({ kind: 'failed', label, error: (e as Error).message })
-    }
+  const total = validators.filter((v) => v.status === 'active').reduce((n, v) => n + Number(v.weight), 0)
+  const inMs = s && epochMs ? (s.params.warmup_epochs + 1) * epochMs : null
+  const outMs = s && epochMs ? (s.params.unbonding_epochs + s.params.withdrawal_delay_epochs) * epochMs : null
+  // The moment these figures arrived: the clock counts on from it.
+  const read = useMemo(() => (s ? Date.now() : 0), [s])
+  const clock = useClock(s?.clock && s.epoch !== null ? { epoch: s.epoch, slot: s.slotInEpoch ?? 0, read, slotMs: s.clock.slotMs, slotsPerEpoch: s.clock.slotsPerEpoch } : null)
+  const epoch = clock?.epoch ?? s?.epoch ?? null
+  const entered = isAmount(amount) && Number(amount) > 0
+  const has = !!mine.data && (mine.data.stakes.length > 0 || mine.data.payouts.length > 0)
+  const toPanel = (t: 'in' | 'out', validator?: string) => {
+    setTab(t)
+    if (validator) setPicked(validator)
+    document.getElementById('stake')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
 
-  // After signing: wait for the receipt.
-  useEffect(() => {
-    if (stage?.kind !== 'block' || !stage.tx) return
-    const ctrl = new AbortController()
-    const t = setInterval(async () => {
-      const r = await apiGet<{ success: boolean; error: string }>(`${apiBase}/receipts/${stage.tx}`, ctrl.signal).catch(() => null)
-      if (!r) {
-        if (stage.since && Date.now() - stage.since > RECEIPT_WAIT_MS) setStage((cur) => (cur?.tx === stage.tx ? { ...cur, kind: 'unconfirmed' } : cur))
-        return
-      }
-      setStage((cur) => (cur?.tx === stage.tx ? { ...cur, kind: r.data.success ? 'done' : 'failed', error: r.data.success ? undefined : (r.data.error && explainNodeError(r.data.error)) || 'The node refused it.' } : cur))
-      if (r.data.success) {
-        setAmount('')
-        mine.refresh()
-        staking.refresh()
-      }
-    }, 1_500)
-    return () => {
-      clearInterval(t)
-      ctrl.abort()
-    }
-  }, [stage, apiBase]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const busy = stage?.kind === 'signing' || stage?.kind === 'block'
-
   return (
-    <div>
+    <main className="pb-8">
       <PageHeader
         eyebrow={`Staking, ${network.name}`}
         title={[{ text: 'Put QRDX to' }, { text: 'work', serif: true }]}
-        text="Delegate to a validator without running one. Your QRDX joins its pool and counts towards its weight; the pool earns the staking rate every epoch the validator votes, less the validator’s commission, and the rewards compound into your shares."
+        text="Lend your QRDX’s weight to a validator and share what it earns for keeping the network honest. It grows by itself, and you can ask for it back whenever you like."
       >
         <Stats
           items={[
-            { label: 'Staking rate', value: s ? pct(rate) : '—', sub: 'a year, before commission' },
-            { label: 'Delegated', value: s ? compact(String(totalDelegated)) : '—', sub: 'QRDX in pools' },
-            { label: 'Validators', value: s ? String(eligible.length) : '—', sub: s ? `active, ${compact(String(totalWeight))} QRDX weight` : 'active' },
-            { label: 'Warm-up', value: s ? epochsAsTime(s.params.warmup_epochs, epochMs) : '—', sub: s ? `${s.params.warmup_epochs} epochs` : 'epochs' },
-            { label: 'Unstaking', value: s ? epochsAsTime(unbondEpochs, epochMs) : '—', sub: 'unbonding and withdrawal delay' },
+            { label: uneven ? 'You earn up to' : 'You earn', value: best === null ? '—' : pct(best), sub: 'a year, after commission' },
+            { label: 'Staked', value: s ? compact(total) : '—', sub: 'QRDX, by everyone' },
+            { label: 'Validators', value: s ? String(able.length) : '—', sub: 'to choose from' },
+            { label: 'To get it back', value: outMs === null ? '—' : span(outMs), sub: 'after you unstake' },
           ]}
         />
       </PageHeader>
 
-      <div className="mx-auto mt-10 grid w-full max-w-[1200px] grid-cols-1 gap-8 px-4 sm:px-8 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="min-w-0 space-y-6">
-          <section className="overflow-hidden rounded-xl border bg-card">
-            <header className="flex items-center gap-2 border-b px-4 py-3">
-                            <h2 className="text-[15px] font-medium tracking-tight">Validators</h2>
-              <span className="ml-auto text-xs text-muted-foreground">{s?.epoch != null ? `epoch ${s.epoch.toLocaleString()}` : ''}</span>
-            </header>
-            {staking.error && !s ? (
-              <p className="px-4 py-12 text-center text-sm text-muted-foreground">The node does not answer staking requests: {staking.error.message}</p>
-            ) : !s ? (
-              <p className="py-12 text-center text-sm text-muted-foreground">Loading validators…</p>
-            ) : validators.length === 0 ? (
-              <p className="py-12 text-center text-sm text-muted-foreground">No validators on this network.</p>
+      <div className={WRAP}>
+        {has && (
+          <Section className="mt-12 sm:mt-16" title="Your stake" text="What it is worth now, with everything it has earned. There is nothing to claim.">
+            <div className={cn('grid grid-cols-1 gap-5', mine.data!.stakes.length > 1 && 'md:grid-cols-2')}>
+              {mine.data!.stakes.map((x) => (
+                <StakeCard key={x.validator} stake={x} s={s} epoch={epoch} history={history} onMove={toPanel} />
+              ))}
+            </div>
+            {mine.data!.payouts.length > 0 && <Payouts rows={mine.data!.payouts} s={s} epoch={epoch} />}
+          </Section>
+        )}
+
+        <div id="stake" className={cn('grid scroll-mt-8 grid-cols-1 items-start gap-10 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-14', has ? 'mt-16 sm:mt-24' : 'mt-10 lg:mt-14')}>
+          <section className="min-w-0">
+            <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+              <h2 className="text-[1.45rem] font-medium leading-tight tracking-[-0.03em] sm:text-[1.75rem]">How it grows</h2>
+              <Segment size="md" label="How long" value={years} onChange={(v) => setYears(v as typeof years)} options={YEARS.map((y) => ({ value: y, label: `${y} yr` }))} />
+            </div>
+            {!s ? (
+              staking.error ? (
+                <div className="rounded-2xl border border-dashed">
+                  <Nothing title="Staking could not be read">{staking.error.message}</Nothing>
+                </div>
+              ) : (
+                <Shimmer className="h-[360px] w-full rounded-2xl" />
+              )
+            ) : chosen ? (
+              <>
+                <GrowthCurve amount={entered ? Number(amount) : SAMPLE} bps={bps} years={Number(years)} epochs={epochsPerYear(epochMs)} />
+                <p className="mt-5 max-w-xl text-[13px] leading-relaxed text-muted-foreground">
+                  A projection, not a promise: at today’s {pct(bps)} a year, if this validator votes every epoch. {!entered && `Enter an amount to see yours instead of ${SAMPLE.toLocaleString('en-US')}.`}
+                </p>
+              </>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="num w-full text-sm">
-                  <thead className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">
-                    <tr className="border-b text-left">
-                      <th className="px-4 py-2.5 font-medium">Validator</th>
-                      <th className="px-3 py-2.5 text-right font-medium">Weight</th>
-                      <th className="hidden px-3 py-2.5 text-right font-medium md:table-cell">Pool</th>
-                      <th className="px-3 py-2.5 text-right font-medium">
-                        <span className="sm:hidden">Fee</span>
-                        <span className="hidden sm:inline">Commission</span>
-                      </th>
-                      <th className="px-3 py-2.5 text-right font-medium">You earn</th>
-                      <th className="hidden w-10 px-4 py-2.5 sm:table-cell" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {validators.map((v) => {
-                      const ok = v.status === 'active' && !v.slashed
-                      const share = totalWeight && v.status === 'active' ? (Number(v.weight) / totalWeight) * 100 : 0
-                      const isSel = chosen?.address === v.address
-                      return (
-                        <tr
-                          key={v.address}
-                          onClick={() => ok && setSelected(v.address)}
-                          className={cn('border-b last:border-b-0', ok ? 'cursor-pointer hover:bg-foreground/[0.04]' : 'opacity-60', isSel && 'bg-foreground/[0.05]')}
-                        >
-                          <td className="px-4 py-2.5">
-                            <span className="flex items-center gap-1.5 font-mono text-xs">
-                              {short(v.address)} <ExplorerLink id={v.address} />
-                            </span>
-                            <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                              <span className={cn('h-1.5 w-1.5 rounded-full', v.slashed ? 'bg-ask' : v.status === 'active' ? 'bg-bid' : 'bg-warn')} />
-                              {v.slashed ? 'slashed' : v.status}
-                              {v.exit_epoch != null ? ` · exits at epoch ${v.exit_epoch.toLocaleString()}` : ''}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2.5 text-right">
-                            {qrdx(v.weight, 0)}
-                            <span className="block text-[11px] text-muted-foreground">{share.toFixed(1)}% of the set</span>
-                          </td>
-                          <td className="hidden px-3 py-2.5 text-right md:table-cell">
-                            {qrdx(v.delegated, 2)}
-                            <span className="block text-[11px] text-muted-foreground">
-                              {v.pool ? `${v.pool.delegators} delegator${v.pool.delegators === 1 ? '' : 's'}` : 'no delegators yet'}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2.5 text-right">
-                            {pct(v.commissionBps)}
-                            {v.pool?.next_commission_bps != null && v.pool.next_commission_bps !== v.pool.commission_bps && (
-                              <span className="block text-[11px] text-warn">→ {pct(v.pool.next_commission_bps)} next epoch</span>
-                            )}
-                          </td>
-                          <td className="px-3 py-2.5 text-right font-medium text-bid">{pct(delegatorBps(rate, v.commissionBps))}</td>
-                          <td className="hidden px-4 py-2.5 text-right sm:table-cell">
-                            <span className={cn('inline-flex h-4 w-4 items-center justify-center rounded-full border', isSel ? 'border-primary bg-primary' : 'border-border')}>
-                              {isSel && <span className="h-1.5 w-1.5 rounded-full bg-primary-foreground" />}
-                            </span>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
+              <div className="rounded-2xl border border-dashed">
+                <Nothing title="No validator to stake with">None is active on {network.name} right now.</Nothing>
               </div>
             )}
-            <p className="border-t px-4 py-2 text-[11px] leading-relaxed text-muted-foreground">
-              &quot;You earn&quot; is the staking rate after the validator&apos;s commission, for every epoch the validator&apos;s vote makes it on chain. A validator that misses a vote earns
-              nothing for that epoch, and neither does its pool. Rewards are new QRDX.
-            </p>
           </section>
-
-          {w.trader && (
-            <section className="overflow-hidden rounded-xl border bg-card">
-              <header className="flex items-center gap-2 border-b px-4 py-3">
-                                <h2 className="text-[15px] font-medium tracking-tight">Your stake</h2>
-              </header>
-              {!mine.data ? (
-                <p className="py-10 text-center text-sm text-muted-foreground">{mine.error ? mine.error.message : 'Loading…'}</p>
-              ) : mine.data.stakes.length === 0 && mine.data.payouts.length === 0 ? (
-                <p className="px-4 py-10 text-center text-sm text-muted-foreground">You have not delegated yet.</p>
+          <aside className={PANEL}>
+            <Segment fill size="md" label="What to do" value={tab} onChange={(t) => setTab(t as 'in' | 'out')} options={[{ value: 'in', label: 'Stake' }, { value: 'out', label: 'Unstake' }]} />
+            <div key={tab} className="swap-in mt-6">
+              {tab === 'in' ? (
+                <StakeForm s={s} v={chosen} many={able.length > 1} bps={bps} balance={mine.data?.balance ?? null} amount={amount} onAmount={setAmount} inMs={inMs} />
               ) : (
-                <div className="divide-y">
-                  {mine.data.stakes.map((st) => (
-                    <Position key={st.validator} stake={st} staking={s} history={history} busy={busy} onUndelegate={(params, label) => void submit('STAKE_UNDELEGATE', params, label)} />
-                  ))}
-                  {mine.data.payouts.map((p) => {
-                    const left = s?.epoch != null ? p.due_epoch - s.epoch : null
-                    return (
-                      <div key={p.id} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
-                        <span>
-                          <span className="font-medium">{p.kind === 'undelegate' ? 'Undelegation' : p.kind === 'reward' ? 'Reward' : p.kind.replace(/_/g, ' ')}</span>
-                          {p.validator && <span className="block text-[11px] text-muted-foreground">from {short(p.validator)}</span>}
-                        </span>
-                        <span className="num text-right">
-                          {qrdx(p.amount, 6)} QRDX
-                          <span className="block text-[11px] text-muted-foreground">
-                            paid at epoch {p.due_epoch.toLocaleString()}
-                            {left != null && left > 0 ? ` · in ${epochsAsTime(left, epochMs)}` : left != null ? ' · this epoch' : ''}
-                          </span>
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
+                <UnstakeForm s={s} stakes={mine.data?.stakes ?? null} outMs={outMs} picked={picked} onPick={setPicked} />
               )}
-              <StakeHistoryList history={history} />
-            </section>
-          )}
-
-          <section className="grid gap-6 pt-4 md:grid-cols-3">
-            <Feature title="Warm-up">
-              A delegation joins the pool after {s ? `${s.params.warmup_epochs} epochs (${epochsAsTime(s.params.warmup_epochs, epochMs)})` : 'a few epochs'}, at the pool&apos;s share price. A
-              delegation to an address that is no longer a validator by then is refunded.
-            </Feature>
-            <Feature title="Slashing">
-              If the validator signs two blocks for one slot or casts conflicting votes, it loses half its stake and its pool loses half its value, including stake on its way out.
-            </Feature>
-            <Feature title="Unstaking">
-              Undelegated shares are valued at the end of the epoch and paid after unbonding and the withdrawal delay ({s ? epochsAsTime(unbondEpochs, epochMs) : '—'}), slashed with the pool until then.
-            </Feature>
-          </section>
+            </div>
+          </aside>
         </div>
 
-        <aside className="lg:sticky lg:top-6 lg:self-start">
-          <div className="flex min-h-[420px] flex-col overflow-hidden rounded-xl border bg-card">
-            <TradeGate action="stake">
-              <div className="space-y-4 p-5">
-                <h2 className="text-[15px] font-medium tracking-tight">Delegate</h2>
-                <div className="rounded-lg border bg-background/50 p-3 text-sm">
-                  <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-muted-foreground">Validator</div>
-                  {chosen ? (
-                    <div className="mt-1 flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs">{short(chosen.address)}</span>
-                      <span className="num text-xs text-bid">{pct(delegatorBps(rate, chosen.commissionBps))} a year</span>
-                    </div>
-                  ) : (
-                    <div className="mt-1 text-xs text-muted-foreground">{s ? 'No active validator' : 'Loading…'}</div>
-                  )}
-                </div>
+        <Section title="In and out" text="Going in is quick. Coming out is slow on purpose: a validator that cheated can still be caught while its stake waits.">
+          <Journey inMs={inMs} outMs={outMs} />
+          {s?.clock && (
+            <div className="mt-10">
+              <EpochClock clock={clock} slots={s.clock.slotsPerEpoch} seconds={s.clock.epochMs / 1000} />
+            </div>
+          )}
+        </Section>
 
-                <div>
-                  <div className="mb-1.5 flex items-center justify-between text-xs">
-                    <label htmlFor="stake-amount" className="font-medium">
-                      Amount
-                    </label>
-                    <span className="num text-muted-foreground">
-                      Balance {qrdx(balance)} QRDX
-                      {max && cmp(dec(max), 0n) > 0 && (
-                        <button type="button" onClick={() => setAmount(round(max, 6, 'down'))} className="ml-2 text-foreground underline decoration-foreground/25 underline-offset-4 transition-colors hover:decoration-foreground">
-                          Max
-                        </button>
-                      )}
-                    </span>
-                  </div>
-                  <div className="field flex items-center">
-                    <input
-                      id="stake-amount"
-                      inputMode="decimal"
-                      value={amount}
-                      onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ''))}
-                      placeholder="0.0"
-                      className="num min-w-0 flex-1 bg-transparent px-3 py-2.5 text-lg outline-none"
-                    />
-                    <span className="px-3 text-sm text-muted-foreground">QRDX</span>
-                  </div>
-                </div>
+        <Section title="Validators" text={able.length > 1 ? 'Choose who your QRDX backs. The bar is each one’s share of all the weight: backing a smaller one spreads it out.' : 'Who your QRDX backs. The bar is its share of all the weight.'}>
+          {!s ? (
+            !staking.error && <Shimmer className="h-40 w-full rounded-2xl" />
+          ) : validators.length ? (
+            <ul id="validators" className="space-y-3" role="radiogroup" aria-label="Validator">
+              {validators.map((v) => (
+                <ValidatorRow key={v.address} v={v} on={chosen?.address === v.address} share={v.status === 'active' && total ? Number(v.weight) / total : 0} bps={delegatorBps(rate, v.commissionBps)} epoch={epoch} epochMs={epochMs} onPick={() => (setPicked(v.address), setTab('in'))} />
+              ))}
+            </ul>
+          ) : (
+            <div className="rounded-2xl border border-dashed">
+              <Nothing title="No validators on this network" />
+            </div>
+          )}
+        </Section>
 
-                <div className="space-y-2 border-y py-3 text-xs">
-                  <Line k="Earns a year" v={yearly ? `${qrdx(yearly, 4)} QRDX` : '—'} />
-                  <Line k="Commission" v={chosen ? pct(chosen.commissionBps) : '—'} />
-                  <Line k="Joins the pool" v={s ? (s.epoch != null ? `epoch ${(s.epoch + s.params.warmup_epochs + 1).toLocaleString()} · ${epochsAsTime(s.params.warmup_epochs, epochMs)}` : epochsAsTime(s.params.warmup_epochs, epochMs)) : '—'} />
-                  <Line k="To unstake" v={s ? epochsAsTime(unbondEpochs, epochMs) : '—'} />
-                </div>
-
-                <Button
-                  className="w-full"
-                  size="lg"
-                  disabled={!!problem || busy}
-                  onClick={() => chosen && void submit('STAKE_DELEGATE', { validator: chosen.address, amount }, `Delegate ${amount} QRDX to ${short(chosen.address)}`)}
-                >
-                  {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                  {problem ?? 'Delegate'}
-                </Button>
-                {slot === 'test' && <p className="text-center text-[11px] text-muted-foreground">Testnet QRDX has no value.</p>}
-
-                {stage && <StageNote stage={stage} />}
-              </div>
-            </TradeGate>
+        <Section title="What to know first">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+            <How title="It pays itself in" text="Every epoch the validator votes in, new QRDX is added to its pool, less its commission. Your shares are simply worth more.">
+              <span className="flex h-full w-full max-w-[260px] items-end gap-1.5">
+                {[2, 8, 15, 23, 32, 42, 54].map((h, i) => (
+                  <span key={i} className="flex h-full flex-1 flex-col justify-end gap-0.5">
+                    <span className="rounded-t-[3px] bg-bid" style={{ height: `${h}%` }} />
+                    <span className="h-[34%] bg-foreground/20" />
+                  </span>
+                ))}
+              </span>
+            </How>
+            <How title="Quiet means nothing" text="If the validator is offline and misses an epoch’s vote, its pool earns nothing for that epoch. You lose nothing you already had.">
+              <span className="grid w-full grid-cols-12 gap-2 self-center">
+                {Array.from({ length: 24 }, (_, i) => (
+                  <span key={i} className={cn('aspect-square rounded-full', i === 8 || i === 9 || i === 17 ? 'border border-foreground/30' : 'bg-foreground')} />
+                ))}
+              </span>
+            </How>
+            <How title="Cheating costs half" text="A validator that signs two blocks for one slot, or votes both ways, loses half its stake. So does its pool, and anything still on its way out.">
+              <SplitBar tall className="relative w-full self-center" label="What a slashed pool keeps" parts={[{ key: 'k', label: 'Kept', value: 1, text: 'half', look: 'full' }, { key: 'l', label: 'Lost', value: 1, text: 'half', look: 'ask' }]} />
+            </How>
           </div>
-        </aside>
+        </Section>
+
+        <History history={history} />
       </div>
+    </main>
+  )
+}
+
+const QRDX = { slug: 'qrdx', symbol: 'QRDX', color: '#ffffff', verified: true }
+
+function StakeForm({ s, v, many, bps, balance, amount, onAmount, inMs }: { s: Staking | null; v: Validator | null; many: boolean; bps: number; balance: string | null; amount: string; onAmount: (a: string) => void; inMs: number | null }) {
+  const { costs } = useFeatures()
+  const now = useNow(1000)
+  const { send, busy, error } = useSend()
+  const min = s?.params.min_delegation ?? '1'
+  // Gas, and the fee reserve where the network keeps one (lib/reserve.ts).
+  const keep = costs.feeReserveQrdx && dec(costs.feeReserveQrdx) > dec(GAS_RESERVE) ? costs.feeReserveQrdx : GAS_RESERVE
+  const max = balance === null ? null : str(dec(balance) > dec(keep) ? dec(balance) - dec(keep) : 0n)
+  const ok = isAmount(amount) && Number(amount) > 0
+  const over = ok && balance !== null && cmp(dec(amount), dec(balance)) > 0
+  const problem = !s ? 'Reading the validators…' : !v ? 'No validator is active' : !ok ? 'Enter an amount' : cmp(dec(amount), dec(min)) < 0 ? `At least ${min} QRDX` : over ? 'Not enough QRDX' : null
+  const n = ok ? Number(amount) : 0
+  const year = ok ? stakeAfter(n, bps, 1, epochsPerYear(s?.clock?.epochMs)) - n : null
+  const stake = async () => {
+    if (v && (await send('in', 'STAKE_DELEGATE', { validator: v.address, amount }, `Stake ${amount} QRDX with ${short(v.address)}`))) onAmount('')
+  }
+  return (
+    <>
+      <AmountField id="stake-amount" label="How much" unit="QRDX" badge={<TokenBadge asset={QRDX} size="sm" />} value={amount} onChange={onAmount} max={max} over={over} />
+      <dl className="my-5 border-y border-foreground/[0.07] py-2">
+        <Line k="Earns a year" strong>
+          {year === null ? '—' : `+${little(year)} QRDX`}
+        </Line>
+        <Line k="That is, a day">{year === null ? '—' : `+${little((n * bps) / 10_000 / 365.25)} QRDX`}</Line>
+        <Line k="Starts earning">{inMs === null || now === null ? '—' : `in ${span(inMs)}`}</Line>
+        <Line k="With">
+          {v ? (
+            <span className="inline-flex items-center gap-2">
+              <span className="font-mono text-xs">{short(v.address)}</span>
+              {many && (
+                <button type="button" onClick={() => document.getElementById('validators')?.scrollIntoView({ behavior: 'smooth', block: 'center' })} className="underline decoration-foreground/25 underline-offset-4 transition-colors hover:decoration-foreground">
+                  Change
+                </button>
+              )}
+            </span>
+          ) : (
+            '—'
+          )}
+        </Line>
+        <Line k="Its commission">{v ? pct(v.commissionBps) : '—'}</Line>
+      </dl>
+      <Submit problem={problem} busy={busy !== null} onClick={() => void stake()}>
+        Stake
+      </Submit>
+      <SendError text={error} />
+    </>
+  )
+}
+
+function UnstakeForm({ s, stakes, outMs, picked, onPick }: { s: Staking | null; stakes: Stake[] | null; outMs: number | null; picked: string | null; onPick: (v: string) => void }) {
+  const w = useWallet()
+  const now = useNow(30_000)
+  const { send, busy, error } = useSend()
+  const [percent, setPercent] = useState(100)
+  const x = stakes?.find((y) => picked && same(y.validator, picked)) ?? stakes?.[0]
+  if (!w.trader) return <Submit problem={null} busy={false} onClick={() => undefined}>Unstake</Submit>
+  if (!stakes) return <Shimmer className="h-56 w-full rounded-xl" />
+  if (!x) return <Nothing title="Nothing staked yet">Once you have staked, this is where you ask for it back.</Nothing>
+  const price = s?.validators.find((v) => same(v.address, x.validator))?.pool?.share_price
+  const shares = percent >= 100 ? 'all' : partOf(x.shares, percent, 18)
+  const gets = percent >= 100 ? x.value : price ? str(mul(dec(shares), dec(price))) : partOf(x.value, percent, 18)
+  const problem = !(Number(x.shares) > 0) ? 'Still on its way in' : percent <= 0 ? 'Choose how much' : null
+  const unstake = () => void send('out', 'STAKE_UNDELEGATE', { validator: x.validator, shares }, `Unstake ${percent >= 100 ? 'everything' : `${qrdx(gets, 4)} QRDX`} from ${short(x.validator)}`)
+  return (
+    <>
+      {stakes.length > 1 && (
+        <div className="mb-6 space-y-2" role="radiogroup" aria-label="Which stake">
+          {stakes.map((y) => (
+            <button key={y.validator} type="button" role="radio" aria-checked={y === x} onClick={() => onPick(y.validator)} className={cn('press flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left text-[13px] transition-colors', y === x ? 'border-foreground' : 'hover:border-foreground/30')}>
+              <span className="font-mono text-xs">{short(y.validator)}</span>
+              <span className="num font-medium">{qrdx(y.value, 2)} QRDX</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="mb-3 flex items-baseline justify-between">
+        <span className="text-[13px] text-muted-foreground">How much to unstake</span>
+        <span className="num text-xl font-medium tracking-tight">{percent}%</span>
+      </div>
+      <Slider label="How much to unstake" value={percent} marks={[25, 50, 75, 100]} onChange={setPercent} format={(v) => `${v}%`} />
+      <dl className="my-5 border-y border-foreground/[0.07] py-2">
+        <Line k="You get back about" strong>
+          {qrdx(gets, 4)} QRDX
+        </Line>
+        <Line k="Paid to you">{outMs === null || now === null ? '—' : moment(now + outMs, now)}</Line>
+        <Line k="Until then">earns nothing</Line>
+      </dl>
+      <Submit problem={problem} busy={busy !== null} onClick={unstake}>
+        {percent >= 100 ? 'Unstake everything' : `Unstake ${percent}%`}
+      </Submit>
+      <SendError text={error} />
+      <p className="mt-3 text-xs leading-relaxed text-muted-foreground">It arrives by itself. While it waits it can still lose half if this validator is caught cheating.</p>
+    </>
+  )
+}
+
+/** One stake: its worth, what it earned, what is still joining, and the ways on from here. */
+function StakeCard({ stake, s, epoch, history, onMove }: { stake: Stake; s: Staking | null; epoch: number | null; history: StakeHistory | null; onMove: (t: 'in' | 'out', validator: string) => void }) {
+  const v = s?.validators.find((x) => same(x.address, stake.validator)) ?? null
+  const bps = v && s ? delegatorBps(s.params.reward_rate_bps_per_year, v.commissionBps) : null
+  const warming = sum(stake.warming_up)
+  const entry = history?.byValidator.get(stake.validator.toLowerCase())
+  // What went in is only known in full while nothing has been taken out (a redemption's value is not recorded).
+  const earned = entry && !entry.undelegated && history!.complete ? dec(stake.value) + warming - dec(entry.delegated) : null
+  const working = !!v && open(v)
+  return (
+    <article onPointerMove={spotlight} className="spot relative rounded-2xl border bg-card p-5 sm:p-6">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
+            <span className={cn('h-2 w-2 rounded-full', working ? 'bg-bid' : 'bg-warn')} />
+            {!v ? 'Its validator has left' : v.slashed ? 'Its validator was slashed' : working ? 'Earning with' : `Its validator is ${v.status}`}
+            <span className="font-mono text-xs text-foreground">{short(stake.validator)}</span>
+            <ExplorerLink id={stake.validator} />
+          </p>
+          <p className="num mt-3 text-[2rem] font-medium leading-none tracking-[-0.04em]">
+            {qrdx(stake.value, 4)} <span className="text-base tracking-normal text-muted-foreground">QRDX</span>
+          </p>
+        </div>
+      </div>
+      <dl className="mt-6 grid grid-cols-3 gap-4 border-t border-foreground/[0.07] pt-5 text-sm">
+        <Small k="Earned so far">{earned === null ? <span className="text-muted-foreground" title="Part was unstaked, or it was staked before the history the node keeps: what it earned cannot be told apart">not known</span> : <span className={cn(earned > 0n && 'text-bid')}>+{little(Math.max(0, Number(str(earned))))}</span>}</Small>
+        <Small k="A day">{bps === null || !working ? '—' : `about ${little((Number(stake.value) * bps) / 10_000 / 365.25)}`}</Small>
+        <Small k="A year">{bps === null ? '—' : pct(bps)}</Small>
+      </dl>
+      {stake.warming_up.map((x, i) => {
+        const from = x.active_from_epoch - (s?.params.warmup_epochs ?? 0) - 1
+        const left = epoch === null ? null : x.active_from_epoch - epoch
+        return (
+          <div key={i} className="mt-5 flex items-center gap-4 rounded-xl border bg-background/40 px-4 py-3">
+            <Ring at={epoch === null ? 0 : along(from, x.active_from_epoch, epoch)} size={36} stroke={3.5} label="On its way in" />
+            <p className="num text-[13px]">
+              {qrdx(x.amount, 4)} QRDX more is joining
+              <span className="block text-xs text-muted-foreground">{left === null ? `at epoch ${x.active_from_epoch.toLocaleString('en-US')}` : left > 0 ? `starts earning in ${span(left * (s?.clock?.epochMs ?? 0))}` : 'with the next epoch'}</span>
+            </p>
+          </div>
+        )
+      })}
+      <div className="mt-6 flex flex-wrap gap-2">
+        {working && (
+          <Button size="sm" variant="outline" className="h-9 rounded-full px-4 text-[13px]" onClick={() => onMove('in', stake.validator)}>
+            Add more
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" className="h-9 rounded-full px-4 text-[13px]" onClick={() => onMove('out', stake.validator)}>
+          Unstake
+        </Button>
+      </div>
+    </article>
+  )
+}
+
+function Small({ k, children }: { k: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-muted-foreground">{k}</dt>
+      <dd className="num mt-0.5 truncate font-medium">{children}</dd>
     </div>
   )
 }
 
-/** One pool the account holds shares in: value, warm-up, and undelegating all or part. */
-/** Delegated so far, and what that has earned: the stake's value now less what went in. */
-function Earned({ stake, warming, history }: { stake: Mine['stakes'][number]; warming: bigint; history: StakeHistory | null }) {
-  if (!history) return null
-  const entry = history.byValidator.get(stake.validator.toLowerCase())
-  if (!entry) return history.complete ? null : <p className="mt-1 text-[11px] text-muted-foreground">Delegated before the history the node keeps.</p>
-  const earned = dec(stake.value) + warming - dec(entry.delegated)
+/** What is on its way back, and how far along. */
+function Payouts({ rows, s, epoch }: { rows: Payout[]; s: Staking | null; epoch: number | null }) {
+  const now = useNow(30_000)
+  const wait = s ? s.params.unbonding_epochs + s.params.withdrawal_delay_epochs : 0
+  const ms = s?.clock?.epochMs ?? 0
   return (
-    <p className="num mt-1 text-[11px] text-muted-foreground">
-      Delegated {qrdx(entry.delegated, 6)} QRDX
-      {!entry.undelegated && history.complete ? (
-        <>
-          {' · '}
-          <span className={earned >= 0n ? 'text-bid' : 'text-ask'}>
-            {earned >= 0n ? '+' : ''}
-            {qrdx(str(earned), 6)} QRDX earned
-          </span>
-        </>
-      ) : (
-        ' · earnings cannot be separated after an undelegation'
-      )}
-    </p>
-  )
-}
-
-/** The account's delegations and undelegations, newest first. */
-function StakeHistoryList({ history }: { history: StakeHistory | null }) {
-  if (!history?.events.length) return null
-  return (
-    <div className="border-t">
-      <p className="px-4 pt-3 text-xs font-medium">History</p>
-      <ul className="divide-y">
-        {history.events.slice(0, 12).map((e) => (
-          <li key={e.tx} className="flex items-center justify-between gap-3 px-4 py-2 text-xs">
-            <span>
-              <span className={cn('font-medium', !e.ok && 'text-ask')}>
-                {e.op === 'STAKE_DELEGATE' ? 'Delegated' : 'Undelegated'}
-                {!e.ok && ' (failed)'}
-              </span>
-              <span className="block text-[11px] text-muted-foreground">
-                {short(e.validator)} · {e.time ? new Date(e.time * 1000).toLocaleString() : `block ${e.block.toLocaleString()}`}
-              </span>
-            </span>
-            <span className="num flex items-center gap-1.5 text-right">
-              {qrdx(e.amount, 6)} {e.op === 'STAKE_DELEGATE' ? 'QRDX' : 'shares'}
-              <ExplorerLink kind="tx" id={e.tx} />
-            </span>
-          </li>
-        ))}
+    <div className="mt-5 rounded-2xl border bg-card p-5 sm:p-6">
+      <h3 className="text-[15px] font-medium tracking-tight">On its way back</h3>
+      <ul className="mt-5 space-y-5">
+        {[...rows].sort((a, b) => a.due_epoch - b.due_epoch).map((p) => {
+          const at = epoch === null || !wait ? 0 : along(p.due_epoch - wait, p.due_epoch, epoch)
+          const left = epoch === null ? null : Math.max(0, p.due_epoch - epoch) * ms
+          return (
+            <li key={p.id}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+                <span className="num text-[15px] font-medium">
+                  {qrdx(p.amount, 4)} QRDX
+                  {p.kind !== 'undelegate' && <span className="ml-2 text-xs font-normal text-muted-foreground">{p.kind.replace(/_/g, ' ')}</span>}
+                </span>
+                <span className="num text-[13px] text-muted-foreground">{left === null || now === null || !ms ? `at epoch ${p.due_epoch.toLocaleString('en-US')}` : left > 0 ? `${moment(now + left, now)}, in ${span(left)}` : 'with this epoch'}</span>
+              </div>
+              <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-foreground/10" role="progressbar" aria-label={`${qrdx(p.amount, 2)} QRDX on its way back`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(at * 100)}>
+                <span className="block h-full rounded-full bg-foreground transition-[width] duration-700 ease-out-expo" style={{ width: `${Math.max(1, at * 100)}%` }} />
+              </div>
+            </li>
+          )
+        })}
       </ul>
     </div>
   )
 }
 
-function Position({
-  stake,
-  staking,
-  history,
-  busy,
-  onUndelegate,
-}: {
-  stake: Mine['stakes'][number]
-  staking: Staking | null
-  history: StakeHistory | null
-  busy: boolean
-  onUndelegate: (params: Record<string, string>, label: string) => void
-}) {
-  const [part, setPart] = useState('')
-  const pool = staking?.validators.find((v) => v.address.toLowerCase() === stake.validator.toLowerCase())?.pool ?? null
-  const epochMs = staking?.clock?.epochMs
-  const warming = stake.warming_up.reduce((sum, x) => sum + dec(x.amount), 0n)
-  // Part of the stake, in QRDX: redeemed as shares at the pool's price (rounded down).
-  const partShares =
-    part && AMOUNT_RE.test(part) && pool && dec(pool.share_price) > 0n ? round(str(div(dec(part), dec(pool.share_price))), 18, 'down') : null
-  const partProblem = !part ? null : !partShares ? 'Enter an amount' : cmp(dec(partShares), dec(stake.shares)) > 0 ? 'More than your stake' : null
-
+/** The way in and the way out, with the times they would have if you began now. */
+function Journey({ inMs, outMs }: { inMs: number | null; outMs: number | null }) {
+  const now = useNow(1000)
+  const at = (ms: number | null) => (now === null || ms === null ? '—' : moment(now + ms, now))
+  const steps: { title: string; text: string; gap?: string; wide?: string }[] = [
+    { title: 'You stake', text: now === null ? '—' : `now, ${at(0)}`, gap: inMs === null ? '' : span(inMs), wide: 'sm:grow' },
+    { title: 'It starts earning', text: `from ${at(inMs)}`, gap: 'as long as you like', wide: 'sm:grow-[2]' },
+    { title: 'You unstake', text: 'any time, all or part', gap: outMs === null ? '' : span(outMs), wide: 'sm:grow-[2]' },
+    { title: 'It is back', text: outMs === null ? '—' : `${at(outMs)}, if you unstaked now` },
+  ]
   return (
-    <div className="px-4 py-3 text-sm">
-      <div className="flex items-start justify-between gap-3">
-        <span>
-          <span className="flex items-center gap-1.5 font-mono text-xs">
-            {short(stake.validator)} <ExplorerLink id={stake.validator} />
+    <ol className="flex flex-col sm:flex-row sm:pt-8">
+      {steps.map((x, i) => (
+        <li key={x.title} className={cn('relative flex gap-4 pb-8 last:pb-0 sm:block sm:pb-0', x.wide)}>
+          {x.gap !== undefined && (
+            <>
+              <span aria-hidden className={cn('absolute left-[7px] top-4 h-full w-px sm:left-4 sm:top-[7px] sm:h-px sm:w-full', i === 1 ? 'bg-bid' : 'border-l border-dashed border-foreground/40 sm:border-l-0 sm:border-t')} />
+              <span className="num absolute left-9 top-[52px] text-xs text-muted-foreground sm:-top-6 sm:left-1/2 sm:-translate-x-1/2 sm:whitespace-nowrap">{x.gap}</span>
+            </>
+          )}
+          <span aria-hidden className={cn('relative mt-0.5 block h-[15px] w-[15px] shrink-0 rounded-full border-2 sm:mt-0', i === 1 ? 'border-bid bg-bid' : i === 3 ? 'border-foreground bg-foreground' : 'border-foreground bg-background')} />
+          <div className="sm:mt-4 sm:pr-4">
+            <p className="text-[15px] font-medium leading-tight tracking-tight">{x.title}</p>
+            <p className="num mt-1 text-[13px] text-muted-foreground sm:max-w-[170px]">{x.text}</p>
+          </div>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function ValidatorRow({ v, on, share, bps, epoch, epochMs, onPick }: { v: Validator; on: boolean; share: number; bps: number; epoch: number | null; epochMs: number | undefined; onPick: () => void }) {
+  const ok = open(v)
+  const next = v.pool?.next_commission_bps
+  const changing = next != null && next !== v.pool!.commission_bps
+  return (
+    <li className={cn('relative rounded-2xl border bg-card p-5 transition-[border-color,box-shadow,opacity] duration-300', !ok && 'opacity-55', on ? 'border-foreground shadow-[inset_0_0_0_1px_hsl(var(--foreground))]' : ok && 'hover:border-foreground/30')}>
+      <div className="grid grid-cols-2 items-center gap-x-6 gap-y-5 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1.6fr)_repeat(2,minmax(0,0.8fr))]">
+        <div className="col-span-2 flex items-center gap-3 sm:col-span-1">
+          <span aria-hidden className={cn('grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 transition-colors', on ? 'border-foreground' : 'border-foreground/25')}>
+            {on && <span className="pop h-2.5 w-2.5 rounded-full bg-foreground" />}
           </span>
-          <span className="num mt-0.5 block text-[11px] text-muted-foreground">
-            {qrdx(stake.shares, 6)} shares{pool ? ` at ${qrdx(pool.share_price, 6)}` : ''}
-          </span>
-        </span>
-        <span className="num text-right">
-          {qrdx(stake.value, 6)} QRDX
-          {warming > 0n && <span className="block text-[11px] text-warn">+ {qrdx(str(warming), 6)} warming up</span>}
-        </span>
-      </div>
-      <Earned stake={stake} warming={warming} history={history} />
-      {stake.warming_up.map((x, i) => {
-        const left = staking?.epoch != null ? x.active_from_epoch - staking.epoch : null
-        return (
-          <p key={i} className="num mt-1 text-[11px] text-muted-foreground">
-            {qrdx(x.amount, 6)} QRDX joins at epoch {x.active_from_epoch.toLocaleString()}
-            {left != null && left > 0 ? ` · in ${epochsAsTime(left, epochMs)}` : ''}
+          <div className="min-w-0">
+            <p className="flex items-center gap-2">
+              <button type="button" role="radio" aria-checked={on} aria-label={`Stake with ${short(v.address)}, ${pct(bps)} a year`} disabled={!ok} onClick={onPick} className="font-mono text-[13px] font-medium after:absolute after:inset-0 after:rounded-2xl">
+                {short(v.address)}
+              </button>
+              <span className="relative z-10">
+                <ExplorerLink id={v.address} />
+              </span>
+            </p>
+            <p className={cn('mt-0.5 text-xs', ok ? 'text-muted-foreground' : 'text-warn')}>
+              {v.slashed ? 'Slashed for cheating' : ok ? `${v.pool?.delegators ?? 0} ${v.pool?.delegators === 1 ? 'person stakes' : 'people stake'} with it` : v.status}
+              {v.exit_epoch != null && epoch !== null && v.exit_epoch > epoch && epochMs ? `, leaves in ${span((v.exit_epoch - epoch) * epochMs)}` : ''}
+            </p>
+          </div>
+        </div>
+        <div className="col-span-2 sm:col-span-1">
+          <div className="h-2 overflow-hidden rounded-full bg-foreground/10" aria-hidden>
+            <span className="block h-full rounded-full bg-foreground transition-[width] duration-700 ease-out-expo" style={{ width: `${share * 100}%` }} />
+          </div>
+          <p className="num mt-2 text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">{(share * 100).toFixed(1)}%</span> of the weight, {compact(v.weight)} QRDX
           </p>
-        )
-      })}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <div className="field flex h-8 items-center">
-          <input
-            value={part}
-            onChange={(e) => setPart(e.target.value.replace(/[^0-9.]/g, ''))}
-            placeholder="QRDX"
-            inputMode="decimal"
-            className="num w-24 bg-transparent px-2 text-xs outline-none"
-            aria-label="Amount to undelegate"
-          />
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          className="h-8"
-          disabled={busy || !partShares || !!partProblem}
-          onClick={() => partShares && onUndelegate({ validator: stake.validator, shares: partShares }, `Undelegate ${part} QRDX from ${short(stake.validator)}`)}
-        >
-          {partProblem ?? 'Undelegate'}
-        </Button>
-        <Button size="sm" variant="ghost" className="h-8" disabled={busy} onClick={() => onUndelegate({ validator: stake.validator, shares: 'all' }, `Undelegate everything from ${short(stake.validator)}`)}>
-          Undelegate all
-        </Button>
+        <div className="sm:text-right">
+          <p className="num text-[15px] font-medium">{pct(v.commissionBps)}</p>
+          <p className={cn('text-xs', changing ? 'text-warn' : 'text-muted-foreground')}>{changing ? `${pct(next)} next epoch` : 'commission'}</p>
+        </div>
+        <div className="text-right">
+          <p className="num text-xl font-medium tracking-[-0.02em]">{ok ? pct(bps) : '—'}</p>
+          <p className="text-xs text-muted-foreground">you earn a year</p>
+        </div>
       </div>
-    </div>
+    </li>
   )
 }
 
-function StageNote({ stage }: { stage: Stage }) {
-  const icon =
-    stage.kind === 'done' ? (
-      <CheckCircle2 className="h-4 w-4 text-bid" />
-    ) : stage.kind === 'failed' ? (
-      <XCircle className="h-4 w-4 text-ask" />
-    ) : stage.kind === 'unconfirmed' ? (
-      <AlertTriangle className="h-4 w-4 text-warn" />
-    ) : (
-      <Loader2 className="h-4 w-4 animate-spin" />
-    )
-  const text =
-    stage.kind === 'signing'
-      ? 'Approve it in your QRDX Wallet…'
-      : stage.kind === 'block'
-        ? 'Waiting for a block…'
-        : stage.kind === 'done'
-          ? 'Done. It shows under Your stake.'
-          : stage.kind === 'unconfirmed'
-            ? 'No receipt after 30 seconds. The node may have refused it before running it (for example, no QRDX for gas). Check the transaction in the explorer.'
-            : stage.error ?? 'Failed.'
+/** The account's delegations and undelegations, newest first. */
+function History({ history }: { history: StakeHistory | null }) {
+  const [all, setAll] = useState(false)
+  if (!history?.events.length) return null
   return (
-    <div className={cn('rounded-lg border p-3 text-xs', stage.kind === 'failed' ? 'border-ask/30 bg-ask/5' : '')}>
-      <div className="flex items-start gap-2">
-        {icon}
-        <div className="min-w-0">
-          <div className="font-medium">{stage.label}</div>
-          <div className="mt-0.5 text-muted-foreground">{text}</div>
-          {stage.tx && <ExplorerLink kind="tx" id={stage.tx} label="View transaction" className="mt-1" />}
+    <Section title="What you did">
+      <ul className="divide-y divide-foreground/[0.07] border-y border-foreground/[0.07]">
+        {history.events.slice(0, all ? 100 : 6).map((e) => {
+          const into = e.op === 'STAKE_DELEGATE'
+          return (
+            <li key={e.tx} className="flex items-center gap-4 px-1 py-4 sm:px-3">
+              <span className={cn('grid h-10 w-10 shrink-0 place-items-center rounded-full bg-foreground/[0.06] [&_svg]:h-4 [&_svg]:w-4', !e.ok && 'text-ask')}>{into ? <ArrowUpRight /> : <ArrowDownLeft />}</span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[15px] font-medium tracking-tight">
+                  {into ? 'Staked' : 'Unstaked'}
+                  {!e.ok && <span className="ml-2 text-[13px] font-normal text-ask">refused</span>}
+                </p>
+                <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{short(e.validator)}</p>
+              </div>
+              <div className="text-right">
+                <p className="num text-[15px] font-medium">{e.amount === 'all' ? 'everything' : `${qrdx(e.amount, 4)} ${into ? 'QRDX' : 'shares'}`}</p>
+                <p className="num mt-0.5 flex items-center justify-end gap-2 text-[13px] text-muted-foreground">
+                  {e.time ? new Date(e.time * 1000).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : `block ${e.block.toLocaleString('en-US')}`}
+                  <ExplorerLink kind="tx" id={e.tx} />
+                </p>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+      {!all && history.events.length > 6 && (
+        <div className="mt-6">
+          <Pill variant="outline" onClick={() => setAll(true)}>
+            Show all {Math.min(100, history.events.length)}
+          </Pill>
         </div>
-      </div>
-    </div>
-  )
-}
-
-function Line({ k, v }: { k: string; v: string }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="text-muted-foreground">{k}</span>
-      <span className="num text-right">{v}</span>
-    </div>
+      )}
+    </Section>
   )
 }

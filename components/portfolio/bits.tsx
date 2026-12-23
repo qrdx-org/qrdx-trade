@@ -3,6 +3,8 @@
 import { useLayoutEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { layoutLabels } from '@/lib/chart/levels'
+import { price as fmtPrice } from '@/lib/format'
+import { orientPrice } from '@/lib/pairs'
 import { dollars, railAt } from '@/lib/portfolio'
 import { cn } from '@/lib/utils'
 
@@ -128,6 +130,38 @@ export function PriceRail({ from, now, ends = [], good }: { from: RailMark; now:
       )}
     </div>
   )
+}
+
+/** Where a liquidity position earns: its range as a band, and the price now on (or off) it. */
+export function RangeRail({ from, to, now, full = false, inRange }: { from: string | null; to: string | null; now: string | null; full?: boolean; inRange: boolean }) {
+  const [ref, w] = useWidth<HTMLDivElement>()
+  const n = (x: string | null) => (x ? Number(x) : null)
+  const [a, b, c] = full ? [0, 1, now ? 0.5 : null] : railAt([n(from), n(to), n(now)], w ? Math.min(0.2, 40 / w) : 0.12)
+  // The two ends and the price now, each named under its mark.
+  const names = [
+    { at: a ?? 0, label: 'From', value: full ? 'any price' : from ? fmtPrice(from) : '0' },
+    { at: b ?? 1, label: 'To', value: full ? 'any price' : to ? fmtPrice(to) : '∞' },
+    ...(c !== null && now ? [{ at: c, label: 'Now', value: fmtPrice(now) }] : []),
+  ]
+  const xs = w ? spread(names.map((x) => x.at * w), w) : []
+  return (
+    <div ref={ref} role="img" aria-label={names.map((x) => `${x.label} ${x.value}`).join(', ')}>
+      <div className="relative h-7">
+        <span className="absolute inset-x-0 top-1/2 h-px bg-foreground/15" />
+        {a !== null && b !== null && <span className={cn('absolute inset-y-1 rounded-md', inRange ? 'bg-bid/25' : 'bg-foreground/10')} style={{ left: `${Math.min(a, b) * 100}%`, width: `${Math.abs(b - a) * 100}%` }} />}
+        {c !== null && <span className="absolute inset-y-0 w-[3px] -translate-x-1/2 rounded-full bg-foreground transition-[left] duration-700 ease-out-expo" style={{ left: `${c * 100}%` }} />}
+      </div>
+      <div className="relative mt-2 h-8">{w > 0 && names.map((x, i) => <RailLabel key={x.label} x={xs[i]} label={x.label} value={x.value} />)}</div>
+    </div>
+  )
+}
+
+/** Uniswap v3's outermost ticks, less the widest spacing: a position from end to end. */
+const FULL = 887_000
+/** A position's range as its market quotes it: lower end first, null for an end that is 0 or without limit. */
+export function positionRange(p: { tick_lower: number; tick_upper: number; price_lower: string; price_upper: string }, inverted: boolean): { from: string | null; to: string | null; full: boolean } {
+  const ends = [p.price_lower, p.price_upper].map((x) => (Number(x) > 1e-15 && Number(x) < 1e15 ? orientPrice(x, inverted) : null))
+  return { from: inverted ? ends[1] : ends[0], to: inverted ? ends[0] : ends[1], full: p.tick_lower <= -FULL && p.tick_upper >= FULL }
 }
 
 /** A name and a figure, one of a few across a card. */

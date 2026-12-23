@@ -6,14 +6,13 @@ import { ArrowLeftRight, ArrowUpRight } from 'lucide-react'
 import { useAccounts } from '@/components/accounts/AccountsContext'
 import { Nothing, Pill, Shimmer } from '@/components/motion'
 import { NftImage } from '@/components/nfts/NftMedia'
-import { Fact, Money, RailLabel, Section, spread, useWidth } from '@/components/portfolio/bits'
+import { Fact, Money, positionRange, RangeRail, Section, useWidth } from '@/components/portfolio/bits'
 import type { LpRow, PortfolioData, Staked, TokenRow } from '@/components/portfolio/usePortfolio'
 import { ExplorerLink } from '@/components/trade/ExplorerLink'
 import { PairBadge, TokenBadge } from '@/components/trade/TokenBadge'
 import { price as fmtPrice, size as fmtSize } from '@/lib/format'
 import { useApi } from '@/lib/hooks/useApi'
-import { orientPrice } from '@/lib/pairs'
-import { railAt, share } from '@/lib/portfolio'
+import { share } from '@/lib/portfolio'
 import type { CandleSeries } from '@/lib/types'
 import { useNet } from '@/lib/wallet/WalletContext'
 import { cn } from '@/lib/utils'
@@ -24,8 +23,6 @@ const HOURS = 72
 const EXCHANGES: Record<string, string> = { kraken: 'Kraken', coinbase: 'Coinbase', coingecko: 'CoinGecko' }
 /** Cards for this many tokens; the rest are rows. */
 const CARDS = 9
-/** Uniswap v3's outermost ticks, less the widest spacing: a position from end to end. */
-const FULL = 887_000
 
 const action = 'press inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-foreground/15 px-4 text-[13px] font-medium hover:border-foreground/40'
 
@@ -235,19 +232,7 @@ function TokenRows({ rows, title, own }: { rows: TokenRow[]; title?: string; own
 function LpCard({ r }: { r: LpRow }) {
   const { position: p, pool } = r
   const inverted = !!pool && (pool.market.base.address ?? '').toLowerCase() !== p.token0.toLowerCase()
-  const full = p.tick_lower <= -FULL && p.tick_upper >= FULL
-  const now = pool?.marketPrice ? Number(pool.marketPrice) : null
-  const ends = [orientPrice(p.price_lower, false), orientPrice(p.price_upper, false)].map((x) => (x && Number(x) > 0 ? orientPrice(x, inverted) : null))
-  const [lo, hi] = inverted ? [ends[1], ends[0]] : ends
-  const [ref, w] = useWidth<HTMLDivElement>()
-  const [a, b, c] = full ? [0, 1, now ? 0.5 : null] : railAt([lo ? Number(lo) : null, hi ? Number(hi) : null, now], w ? Math.min(0.2, 40 / w) : 0.12)
-  // The two ends and the price now, each named under its mark.
-  const names = [
-    { at: a ?? 0, label: 'From', value: full ? 'any price' : lo ? fmtPrice(lo) : '0' },
-    { at: b ?? 1, label: 'To', value: full ? 'any price' : hi ? fmtPrice(hi) : '∞' },
-    ...(c !== null && pool?.marketPrice ? [{ at: c, label: 'Now', value: fmtPrice(pool.marketPrice) }] : []),
-  ]
-  const xs = w ? spread(names.map((n) => n.at * w), w) : []
+  const range = positionRange(p, inverted)
   const [t0, t1] = inverted ? [[p.amount1, p.fees1], [p.amount0, p.fees0]] : [[p.amount0, p.fees0], [p.amount1, p.fees1]]
   return (
     <article className="rounded-2xl border bg-card p-5 sm:p-6">
@@ -267,13 +252,8 @@ function LpCard({ r }: { r: LpRow }) {
         </Link>
         <Money v={r.usd} className="text-[17px] font-medium tracking-[-0.02em] sm:text-xl" />
       </div>
-      <div ref={ref} className="mt-8" role="img" aria-label={names.map((n) => `${n.label} ${n.value}`).join(', ')}>
-        <div className="relative h-7">
-          <span className="absolute inset-x-0 top-1/2 h-px bg-foreground/15" />
-          {a !== null && b !== null && <span className={cn('absolute inset-y-1 rounded-md', p.in_range ? 'bg-bid/25' : 'bg-foreground/10')} style={{ left: `${Math.min(a, b) * 100}%`, width: `${Math.abs(b - a) * 100}%` }} />}
-          {c !== null && <span className="absolute inset-y-0 w-[3px] -translate-x-1/2 rounded-full bg-foreground transition-[left] duration-700 ease-out-expo" style={{ left: `${c * 100}%` }} />}
-        </div>
-        <div className="relative mt-2 h-8">{w > 0 && names.map((n, i) => <RailLabel key={n.label} x={xs[i]} label={n.label} value={n.value} />)}</div>
+      <div className="mt-8">
+        <RangeRail {...range} now={pool?.marketPrice ?? null} inRange={p.in_range} />
       </div>
       <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-foreground/[0.07] pt-5">
         <Fact k="In the pool">

@@ -260,6 +260,7 @@ export function Slider({
   max = 100,
   step = 1,
   marks,
+  from,
   onChange,
   label,
   format,
@@ -271,6 +272,8 @@ export function Slider({
   max?: number
   step?: number
   marks?: number[]
+  /** Where the ink starts, when not at the low end: the middle of a scale that goes both ways. */
+  from?: number
   onChange: (v: number) => void
   label: string
   format?: (v: number) => string
@@ -281,6 +284,7 @@ export function Slider({
   const [held, setHeld] = useState(false)
   const span = max - min || 1
   const pct = Math.min(100, Math.max(0, ((value - min) / span) * 100))
+  const start = from === undefined ? 0 : ((from - min) / span) * 100
   const snap = (raw: number) => {
     // Within 2.5 % of a mark, take the mark.
     const near = marks?.find((m) => Math.abs(m - raw) / span < 0.025)
@@ -320,13 +324,13 @@ export function Slider({
       style={{ '--ink': accent } as CSSProperties}
     >
       <div ref={track} className="absolute inset-x-1.5 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-foreground/12">
-        <span className={cn('absolute inset-y-0 left-0 rounded-full bg-[var(--ink)]', !held && 'transition-[width] duration-300 ease-out-expo')} style={{ width: `${pct}%` }} />
+        <span className={cn('absolute inset-y-0 rounded-full bg-[var(--ink)]', !held && 'transition-[left,width] duration-300 ease-out-expo')} style={{ left: `${Math.min(start, pct)}%`, width: `${Math.abs(pct - start)}%` }} />
         {marks?.map((m) => {
           const x = ((m - min) / span) * 100
           return (
             <span
               key={m}
-              className={cn('absolute top-1/2 h-[7px] w-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] bg-background transition-colors duration-300', x <= pct ? 'border-[var(--ink)]' : 'border-foreground/25')}
+              className={cn('absolute top-1/2 h-[7px] w-[7px] -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] bg-background transition-colors duration-300', x >= Math.min(start, pct) && x <= Math.max(start, pct) ? 'border-[var(--ink)]' : 'border-foreground/25')}
               style={{ left: `${x}%` }}
             />
           )

@@ -141,7 +141,8 @@ export function TradeLine({ t, ago = false }: { t: TradeRow; ago?: boolean }) {
       }
       text={
         <>
-          at <span className="num">{fmtPrice(r.price)}</span> {r.quote}, on{' '}
+          at <span className="num">{fmtPrice(r.price)}</span>
+          {r.quote && ` ${r.quote}`}, on{' '}
           <Link href={r.path} className="transition-colors hover:text-foreground hover:underline">
             {r.name}
           </Link>

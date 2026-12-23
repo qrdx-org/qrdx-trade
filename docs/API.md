@@ -302,7 +302,7 @@ Built from fills; falls back to the reference index series like spot. Takes the 
 
 ## Pools
 
-### `GET /api/v1/pools[?base=&quote=]`
+### `GET /api/v1/pools[?base=&quote=][&detail=1]`
 
 Every pool, or one pair's.
 
@@ -321,13 +321,22 @@ Every pool, or one pair's.
 `price` is token1 per token0 as the node reports it; `marketPrice` is quote per
 base of `market`. `volume` is cumulative, per token.
 
+With `detail=1` each pool also has what a list of them shows. The 24 pools with the most positions are read in full;
+the rest, and anything the node does not answer for, have `null`:
+
+| Field | |
+|---|---|
+| `tokens` | what is in the pool's positions, `[token0, token1]` |
+| `shape` | that value by price, in even steps from half of today's price to double it (the market's way round) |
+| `volume24h`, `change24h` | the pool's last 24 h: volume in the market's quote, price change in percent |
+
 ### `GET /api/v1/pools/{poolId}?twap=3600`
 
 The node's pool detail (`snake_case`, including `ticks` and `position_list`)
 plus `token0Asset` / `token1Asset`, and `market`: `{ base, quote, path, inverted }`,
 the pair the way its market is quoted. `price`, `ticks` and `twap` stay the node's
 (token1 per token0): with `inverted`, the market's price is 1 ÷ that. `twap`
-(seconds) adds the time-weighted price.
+(seconds) adds the time-weighted price. `volume24h` and `change24h` are as above.
 
 ---
 
@@ -543,7 +552,7 @@ parameters and epoch clock. Read from the node at most every 5 s.
               "min_delegation": "1", "min_validator_stake": "100000", "warmup_epochs": 4,
               "unbonding_epochs": 40320, "withdrawal_delay_epochs": 2048, … },
   "clock": { "slotMs": 250, "slotsPerEpoch": 32, "epochMs": 8000 },
-  "height": 12345, "epoch": 389, "asOf": … }
+  "height": 12345, "epoch": 389, "slotInEpoch": 17, "asOf": … }
 ```
 
 - `weight` is the validator's own effective stake plus its pool's value: what it
@@ -554,7 +563,7 @@ parameters and epoch clock. Read from the node at most every 5 s.
   every epoch the validator's vote is carried on chain.
 - `epoch` is the head block's epoch: a delegation made now joins the pool at
   `epoch + warmup_epochs + 1`; an undelegation is paid after `unbonding_epochs +
-  withdrawal_delay_epochs`.
+  withdrawal_delay_epochs`. `slotInEpoch` is how many of its slots that block had behind it.
 
 ### `GET /api/v1/staking/{address}`
 
@@ -698,12 +707,14 @@ Rows are the node's own, in its pair order. Each also has `shown`, the market as
 Perps accounts ranked by realized PnL net of fees, or by volume: `{ rows: [{ account, pnl, volume,
 trades }] }`.
 
-### `GET /api/v1/vaults`, `GET /api/v1/vaults/{vault}[?holder=0xPQ…]`
+### `GET /api/v1/vaults`, `GET /api/v1/vaults/{vault}`, both `[?holder=0xPQ…]`
 
 User vaults (copy trading) and markets' liquidity vaults, largest first: `{ vault, leader, name,
 profitShare, created, marketMakerFor, nav, totalShares, shareValue, leaderShares, holders,
 withdrawable, lockupSeconds, positions, holding }`. With `holder`, `holding` is its `{ shares, cost,
-value, unlock }`. Join with `VAULT_DEPOSIT {vault, amount}`, leave with `VAULT_WITHDRAW {vault,
+value, unlock }` (in the list: for the 60 largest vaults). `collateral`, beside them, is the asset vaults
+are in; `null` on a network whose perps have no collateral set, where the node refuses every deposit, and
+absent when it could not be read. A share costs 1 when a vault starts, so `shareValue − 1` is its return. Join with `VAULT_DEPOSIT {vault, amount}`, leave with `VAULT_WITHDRAW {vault,
 shares}`; the leader trades the vault by signing for it (`sender` the vault).
 
 ### `GET /api/v1/tickers`

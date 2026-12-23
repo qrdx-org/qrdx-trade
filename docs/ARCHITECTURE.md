@@ -67,9 +67,11 @@ Trading is always in pairs:
 | `/trade/{base}` | Redirects to the base's default pair: the first quote that has a live market, else `usdc`. |
 | `/perps/{base}/{quote}` | Perpetual, e.g. `/perps/btc/usd` → node market `BTC-USD-PERP`. |
 | `/swap` | Swap form (`?from=&to=` use the same segments). |
-| `/pools`, `/pools/{poolId}` | Pools list, pool detail with add / remove liquidity. |
+| `/pools`, `/pools/{poolId}` | Your liquidity and every pool; one pool: its range chart, adding and taking out. |
 | `/pools/new` | Create a pool for any two tokens (`?token=0x…` preselects one). |
 | `/launch` | Launch a community coin; feed of the newest ones (§10). |
+| `/vaults`, `/vaults/{vault}` | Follow a trader, or lead a vault; one vault: its record, positions, owners, putting in and taking out. |
+| `/stake` | Stake QRDX with a validator, and get it back. |
 | `/portfolio` | What the account is worth, holds, has open and has done. `?view=holdings\|open\|performance\|activity\|account`, `&day=YYYY-MM-DD` (activity), `?address=0x…` for any account, read only. |
 | any page `?network=testnet` | Opens on testnet when no wallet decides otherwise (§9). |
 
@@ -273,6 +275,24 @@ unit-tested) does the sums.
 - **Hide amounts** blurs everything with the `money` class and is kept in this browser. Never put
   `money` on an element with `rise-in`: that animation ends on its own `filter`.
 
+### Pools, vaults and staking
+
+Three places to put money to work, built from the same parts (`components/earn/bits.tsx`): `AmountField`,
+`Submit` (connect, then the network, then what is missing, then the thing itself), `SplitBar`, `Ring`, `How`,
+`useSend` (sign and send; the toast follows it) and `useOnLanded` (read again when it is in a block).
+
+- **What is signed** comes from the node's quote or from decimal strings. The sums in `lib/liquidity.ts` and
+  `lib/earn.ts` are floats, for reading only, and are unit-tested (`tests/unit/earn.test.ts`).
+- **The range chart** (`components/pools/RangeChart.tsx`) has the price's history on the left and the pool's real
+  liquidity on the right, over one price axis. A range is held in ticks and snapped to the pool's spacing. Bars are
+  scaled to those in view of the range; a taller one fades out and says so.
+- **A liquidity quote is used only if it is for what is on screen**: the same range and amount.
+- **A vault's return** is `shareValue − 1`. Its line is the PnL of its own account (`/accounts/{vault}/pnl`), and its
+  positions are read like any account's.
+- **Projections are labelled**: the staking curve is today's rate after commission, the vault example is made-up
+  amounts, and "If the price moves" leaves out fees.
+- **The epoch clock** counts on from the last block read, for at most a minute.
+
 ### Content pages
 
 Every page outside the terminals is built from `components/motion/page.tsx`: `PageHeader` (one or two
@@ -413,7 +433,7 @@ GET /api/v1/markets/{base}/{quote}/trades     ?limit=
 GET /api/v1/markets/{base}/{quote}/candles    ?interval=&limit=
 GET /api/v1/perps                             every perp market
 GET /api/v1/perps/{base}/{quote}              perp market (+ /orderbook, /trades, /candles)
-GET /api/v1/pools                             ?base=&quote=
+GET /api/v1/pools                             ?base=&quote=  ?detail=1
 GET /api/v1/pools/{poolId}                    ticks, positions, ?twap=
 GET /api/v1/quote                             ?from=&to=&amount=&sender=&venue=
 GET /api/v1/quote/liquidity                   ?pool=&tickLower=&tickUpper=&amount0=&amount1=
@@ -445,7 +465,7 @@ app/
   (trading)/perps/…                     /perps → first market; perps trading (PerpTradeView)
   (trading)/swap/  pools/  pools/[poolId]/  pools/new/  launch/  portfolio/
   api/[version]/**/route.ts             public API; [version] is v1 (mainnet) or v1-test (testnet)
-  (trading)/stake/                      delegate QRDX to validators (StakeView)
+  (trading)/stake/  vaults/  vaults/[vault]/
   analytics/ partner/ wallets/          older pages, still sample data (banner says so)
 components/
   AppNav.tsx                            nav, network badge, wrong-network banner
@@ -457,7 +477,11 @@ components/
   chart/                                Chart, toolbar, trade lines, drawings, scripts
   motion/  reactbits/                   type, controls and page parts in qrdx.org's style
   notify/                               toasts, and one for each transaction's progress
-  swap/SwapCard.tsx  pools/PoolsList.tsx  pools/PoolDetail.tsx  pools/CreatePool.tsx
+  swap/SwapCard.tsx
+  earn/bits.tsx                         what pools, vaults and staking share (amounts, submit, bars, rings)
+  pools/                                PoolsList, PoolDetail, RangeChart, AddLiquidity, PositionCard, WhatIf, CreatePool
+  vaults/                               VaultsView, VaultDetail, Example, bits (cards, owners, lock); Leaderboard
+  stake/                                StakeView, GrowthCurve, EpochClock, useStakeHistory
   launch/LaunchForm.tsx  launch/LaunchFeed.tsx
   portfolio/                            Portfolio (header, views), Overview, Holdings, Open, Performance,
                                         Activity, AccountTools; PnlCurve, DotMap, bits (rails, marks)
@@ -472,6 +496,8 @@ lib/
   orders.ts                             order parameters in node terms
   chart/                                indicators, line arithmetic, drawings, the chart's colours
   portfolio.ts                          the portfolio's sums: shares, days, ranges, ticks
+  liquidity.ts                          a range's amounts, share of fees and what-ifs (for reading)
+  earn.ts                               vault exits and room, staking growth, waiting times
   script/                               QRDX Script: parser, runner, examples, worker
   oco.ts                                targets of OCO orders placed from this browser
   format.ts  types.ts

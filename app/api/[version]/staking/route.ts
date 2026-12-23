@@ -21,11 +21,8 @@ export const GET = handler(async (_req, { params }: { params: Promise<{ version:
     const byValidator = new Map(pools.map((p) => [p.validator.toLowerCase(), p]))
     const slotMs = spec ? Number(spec.params.SLOT_DURATION_MS) : null
     const slotsPerEpoch = spec ? Number(spec.params.SLOTS_PER_EPOCH) : null
-    // The head block's epoch: warm-ups and payouts are counted in epochs.
-    let epoch: number | null = null
-    if (status && status.height >= 0) {
-      epoch = await net.node.blockEpoch(status.height).catch(() => null)
-    }
+    // The head block's epoch and slot: warm-ups and payouts are counted in epochs.
+    const head = status && status.height >= 0 ? await net.node.blockClock(status.height).catch(() => null) : null
     return {
       validators: validators.map((v) => {
         const pool = byValidator.get(v.address.toLowerCase()) ?? null
@@ -39,7 +36,9 @@ export const GET = handler(async (_req, { params }: { params: Promise<{ version:
       params: stakingParams,
       clock: slotMs && slotsPerEpoch ? { slotMs, slotsPerEpoch, epochMs: slotMs * slotsPerEpoch } : null,
       height: status?.height ?? null,
-      epoch,
+      epoch: head?.epoch ?? null,
+      /** Slots of the epoch gone by at that block. */
+      slotInEpoch: head?.slot != null && slotsPerEpoch ? head.slot % slotsPerEpoch : null,
     }
   })
   return json({ ...body, asOf: nowSec() }, 5)

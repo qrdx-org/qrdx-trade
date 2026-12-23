@@ -1,138 +1,167 @@
 'use client'
 
-import { useMemo, useState } from 'react'
-import { Nothing, PageHeader, Pill, Segment, Stats } from '@/components/motion'
-import { Button } from '@/components/ui/button'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { AddLiquidity, type Draft } from '@/components/pools/AddLiquidity'
+import { PositionCard } from '@/components/pools/PositionCard'
+import { RangeChart, type DepthBar } from '@/components/pools/RangeChart'
+import { WhatIf } from '@/components/pools/WhatIf'
+import { PANEL, showPrice, SplitBar, useOnLanded } from '@/components/earn/bits'
+import { Nothing, PageHeader, Pill, Segment, Shimmer, Stats, WRAP } from '@/components/motion'
+import { Section } from '@/components/portfolio/bits'
+import { ExplorerLink } from '@/components/trade/ExplorerLink'
 import { PairBadge } from '@/components/trade/TokenBadge'
+import { compact, fixed, percent, price as fmtPrice } from '@/lib/format'
 import { useAccount } from '@/lib/hooks/useAccount'
-import { ConnectButton } from '@/components/wallet/ConnectButton'
-import { dec, isAmount } from '@/lib/decimal'
-import { compact, fixed, price as fmtPrice, size as fmtSize } from '@/lib/format'
-import { orientPrice } from '@/lib/pairs'
+import { useApi } from '@/lib/hooks/useApi'
 import { useNodeStream } from '@/lib/hooks/useNodeStream'
-import { useApi, useDebounced } from '@/lib/hooks/useApi'
-import type { ApiAsset, LpPosition } from '@/lib/types'
+import { amountsAt, buckets, isFull, liquidityFor, LP_SHARE, orientRange, orientTick, priceTick, rangeTicks, segments, tickPrice, tokensIn } from '@/lib/liquidity'
+import { dollars } from '@/lib/portfolio'
+import type { ApiAsset, CandleSeries, IndexPrice, LpPosition } from '@/lib/types'
 import { useNet, useWallet } from '@/lib/wallet/WalletContext'
 import { cn } from '@/lib/utils'
 
 interface PoolDetailData {
   pool_id: string
-  token0: string
-  token1: string
   token0Asset: ApiAsset
   token1Asset: ApiAsset
   fee_rate: string
   tick_spacing: number
   price: string
-  tick: number
   liquidity: string
   positions: number
-  volume: [string, string]
   paused: boolean
   ticks: { tick: number; liquidity_net: string }[]
-  twap?: { price: string | null }
+  volume24h: string | null
+  change24h: string | null
   market: { base: ApiAsset; quote: ApiAsset; path: string; inverted: boolean }
 }
 
-// qrdx-node constants.py EXCHANGE_MIN_TICK / EXCHANGE_MAX_TICK; prices are 1.0001^tick.
-const MIN_TICK = -887272
-const MAX_TICK = 887272
-const LOG_BASE = Math.log(1.0001)
-
-const RANGES = [
-  { id: '1', label: '±1%', pct: 0.01 },
-  { id: '5', label: '±5%', pct: 0.05 },
-  { id: '20', label: '±20%', pct: 0.2 },
-  { id: 'full', label: 'Full range', pct: null },
+const SPANS = [
+  { id: '1d', label: '1D', interval: '15m', limit: 96, seconds: 86_400 },
+  { id: '1w', label: '1W', interval: '1h', limit: 168, seconds: 7 * 86_400 },
+  { id: '1m', label: '1M', interval: '4h', limit: 180, seconds: 30 * 86_400 },
 ] as const
 
-/** Range around the current tick, on the pool's tick spacing (the node refuses anything else). */
-export function rangeTicks(tick: number, spacing: number, pct: number | null): [number, number] {
-  if (pct === null) return [Math.ceil(MIN_TICK / spacing) * spacing, Math.floor(MAX_TICK / spacing) * spacing]
-  const lo = Math.floor((tick + Math.log(1 - pct) / LOG_BASE) / spacing) * spacing
-  const hi = Math.ceil((tick + Math.log(1 + pct) / LOG_BASE) / spacing) * spacing
-  return [Math.max(lo, Math.ceil(MIN_TICK / spacing) * spacing), Math.min(hi === lo ? lo + spacing : hi, Math.floor(MAX_TICK / spacing) * spacing)]
-}
-
-const tickPrice = (t: number) => Math.pow(1.0001, t)
-
+/** One pool: its price and what is in it on one chart, a range to earn in, and what you have there. */
 export function PoolDetail({ poolId }: { poolId: string }) {
   const { apiBase, network } = useNet()
-  const w = useWallet()
-  const pool = useApi<PoolDetailData>(`${apiBase}/pools/${poolId}?twap=3600`, 10_000)
+  const pool = useApi<PoolDetailData>(`${apiBase}/pools/${poolId}`, 10_000)
   // The pool changed in a block (a swap, a deposit): re-read it.
   useNodeStream(network.nodeUrl, [`spot_pools:${poolId}`], pool.refresh, 1_000)
+  if (pool.error && !pool.data)
+    return (
+      <main>
+        <Nothing title="This pool could not be read" action={<Pill href="/pools">All pools</Pill>}>
+          {pool.error.message}
+        </Nothing>
+      </main>
+    )
+  if (!pool.data) return <Loading />
+  return <Pool p={pool.data} refresh={pool.refresh} />
+}
+
+function Pool({ p, refresh }: { p: PoolDetailData; refresh: () => void }) {
+  const { apiBase } = useNet()
+  const w = useWallet()
   const account = useAccount()
-  const [range, setRange] = useState<(typeof RANGES)[number]['id']>('5')
-  const [side, setSide] = useState<0 | 1>(0)
-  const [amount, setAmount] = useState('')
-  const [busy, setBusy] = useState<string | null>(null)
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
-
-  const p = pool.data
-  const [lower, upper] = useMemo(
-    () => (p ? rangeTicks(p.tick, p.tick_spacing, RANGES.find((r) => r.id === range)!.pct) : [0, 0]),
-    [p, range]
-  )
-  const debounced = useDebounced(amount, 350)
-  const quotePath =
-    p && isAmount(debounced) && dec(debounced) > 0n
-      ? `${apiBase}/quote/liquidity?pool=${poolId}&tickLower=${lower}&tickUpper=${upper}&amount${side}=${debounced}`
-      : null
-  const q = useApi<{ liquidity: string; amount0: string; amount1: string; in_range: boolean }>(quotePath)
-
-  if (pool.error && !p) {
-    return <p className="p-10 text-center text-sm text-muted-foreground">{pool.error.message}</p>
-  }
-  if (!p) return <p className="p-10 text-center text-sm text-muted-foreground">Loading pool…</p>
-
-  const [t0, t1] = [p.token0Asset, p.token1Asset]
-  const balance = (a: ApiAsset) => (a.address && account.data?.balances.find((b) => b.asset.address === a.address)?.balance) || '0'
-  const mine = (account.data?.lpPositions ?? []).filter((x) => x.pool_id === poolId)
-
-  const problem = (() => {
-    if (p.paused) return 'This pool is paused.'
-    if (!isAmount(amount) || dec(amount) <= 0n) return 'Enter an amount.'
-    if (q.error) return q.error.message
-    if (!q.data) return 'Getting a quote…'
-    if (dec(q.data.liquidity) <= 0n) return 'That amount buys no liquidity in this range.'
-    if (dec(q.data.amount0) > dec(balance(t0))) return `Not enough ${t0.symbol}.`
-    if (dec(q.data.amount1) > dec(balance(t1))) return `Not enough ${t1.symbol}.`
-    return null
-  })()
-
-  const send = async (key: string, op: string, params: Record<string, unknown>, label: string) => {
-    setBusy(key)
-    setMsg(null)
-    try {
-      await w.sendExchange({ op, params, label })
-      setMsg({ ok: true, text: 'Submitted. It executes in the next block.' })
-      if (op === 'ADD_LIQUIDITY') setAmount('')
-    } catch (e) {
-      setMsg({ ok: false, text: (e as Error).message })
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  // Read as the pair's market does (QRDX in USDC), whichever way round the node keeps the pool.
+  useOnLanded(refresh)
   const { base, quote, inverted } = p.market
-  const show = (price: string | null | undefined) => orientPrice(price, inverted)
-  const ref = Number(show(p.price))
-  const unit = `${quote.symbol} per ${base.symbol}`
-  const [low, high] = inverted ? [1 / tickPrice(upper), 1 / tickPrice(lower)] : [tickPrice(lower), tickPrice(upper)]
+  const spacing = p.tick_spacing
+  const poolTick = priceTick(Number(p.price))
+  const tick = orientTick(poolTick, inverted)
+  const price = tickPrice(tick)
 
+  const [range, setRange] = useState<[number, number]>(() => rangeTicks(tick, spacing, 0.2))
+  const [draft, setDraft] = useState<Draft>({ side: 'base', amount: '' })
+  const [span, setSpan] = useState<(typeof SPANS)[number]['id']>('1d')
+  const full = isFull(range, spacing)
+
+  // ── What the pool holds ──
+  const segs = useMemo(() => segments(p.ticks), [p.ticks])
+  const depth = useCallback(
+    (lo: number, hi: number, n: number): DepthBar[] => {
+      const [a, b] = orientRange([lo, hi], inverted)
+      const out = buckets(segs, a, b, n, poolTick).map((x) => {
+        const [bb, qq] = inverted ? [x.amount1, x.amount0] : [x.amount0, x.amount1]
+        const [l, h] = orientRange([x.lo, x.hi], inverted)
+        return { lo: l, hi: h, base: bb, quote: qq, worth: bb * price + qq }
+      })
+      return inverted ? out.reverse() : out
+    },
+    [segs, inverted, poolTick, price]
+  )
+  const held = useMemo(() => tokensIn(segs, poolTick), [segs, poolTick])
+  const [heldBase, heldQuote] = inverted ? [held[1], held[0]] : held
+
+  // ── What it is worth ──
+  const prices = useApi<{ prices: Record<string, IndexPrice | null> }>(`${apiBase}/prices?assets=${base.segment},${quote.segment}`, 30_000)
+  const [pb, pq] = [prices.data?.prices[base.segment.toLowerCase()], prices.data?.prices[quote.segment.toLowerCase()]]
+  const usd = useCallback(
+    (b: string, q: string): number | null => {
+      if ((!pb && Number(b) > 0) || (!pq && Number(q) > 0)) return null
+      return Number(b) * Number(pb?.price ?? 0) + Number(q) * Number(pq?.price ?? 0)
+    },
+    [pb, pq]
+  )
+  const inQuote = (v: number) => (pq ? dollars(v * Number(pq.price)) : `${compact(v)} ${quote.symbol}`)
+  const worth = heldBase * price + heldQuote
+  const volume = p.volume24h === null ? null : Number(p.volume24h)
+  const fees = volume === null ? null : volume * Number(p.fee_rate) * LP_SHARE
+
+  // ── Where the price has been ──
+  const s = SPANS.find((x) => x.id === span)!
+  const candles = useApi<CandleSeries>(`${apiBase}/markets/${base.segment}/${quote.segment}/candles?interval=${s.interval}&limit=${s.limit}`, 30_000)
+  const history = useMemo(() => {
+    if (!candles.data) return candles.error ? { from: 0, to: 1, points: [] } : null
+    const to = Math.floor(Date.now() / 1000)
+    const from = to - s.seconds
+    // An index of another exchange is not this pool's past.
+    const rows = candles.data.kind === 'market' ? candles.data.candles.filter((c) => c.t >= from && Number(c.c) > 0) : []
+    return { from, to, points: rows.length ? [...rows.map((c) => ({ t: Math.min(c.t, to), tick: priceTick(Number(c.c)) })), { t: to, tick }] : [] }
+  }, [candles.data, candles.error, s.seconds, tick])
+
+  // ── Yours ──
+  const value = (x: LpPosition) => (inverted ? usd(x.amount1, x.amount0) : usd(x.amount0, x.amount1)) ?? 0
+  const mine = (account.data?.lpPositions ?? []).filter((x) => x.pool_id === p.pool_id).sort((a, b) => value(b) - value(a))
+  const mineRanges = mine.map((x) => ({ range: orientRange([x.tick_lower, x.tick_upper], inverted), earning: x.in_range }))
+  const balance = (a: ApiAsset) => (a.address && account.data?.balances.find((b) => b.asset.address === a.address)?.balance) || '0'
+
+  // ── What the deposit would hold at another price ──
+  const [lo, hi] = orientRange(range, inverted)
+  const outside = tick >= range[1] || tick <= range[0]
+  const typed = Number(draft.amount)
+  const takesBase = tick < range[1]
+  const side = takesBase && (draft.side === 'base' || tick <= range[0]) ? 'base' : 'quote'
+  const L = useMemo(() => {
+    const index = (side === 'base') !== inverted ? 0 : 1
+    if (typed > 0 && side === draft.side) return liquidityFor(index, typed, lo, hi, poolTick) ?? 0
+    const [x, y] = amountsAt(1, lo, hi, poolTick)
+    const one = inverted ? y * price + x : x * price + y
+    return one > 0 ? 1000 / one : 0
+  }, [typed, side, draft.side, inverted, lo, hi, poolTick, price])
+  const at = useCallback(
+    (px: number) => {
+      const [x, y] = amountsAt(L, lo, hi, orientTick(priceTick(px), inverted))
+      return inverted ? { base: y, quote: x } : { base: x, quote: y }
+    },
+    [L, lo, hi, inverted]
+  )
+
+  // A pool this page is left open on: a new pool starts from its own price.
+  useEffect(() => setRange(rangeTicks(tick, spacing, 0.2)), [p.pool_id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const unit = `${quote.symbol} per ${base.symbol}`
   return (
-    <main>
+    <main className="pb-8">
       <PageHeader
         back={{ href: '/pools', label: 'Pools' }}
-        badge={<PairBadge base={base} quote={quote} size="lg" />}
+        badge={<PairBadge base={base} quote={quote} size="xl" />}
         title={[{ text: `${base.symbol}/${quote.symbol}` }]}
         text={
           <>
-            <span className="num text-foreground">{fixed(String(Number(p.fee_rate) * 100), 2)}%</span> on every swap, 70% of it to the liquidity in range.
+            Every swap here pays <span className="num text-foreground">{fixed(String(Number(p.fee_rate) * 100), 2)}%</span>, and 70% of that goes to whoever has liquidity at the price it trades at.
             {p.paused && <span className="text-warn"> This pool is paused.</span>}
-            {[t0, t1]
+            {[p.token0Asset, p.token1Asset]
               .filter((a) => !a.verified)
               .map((a) => (
                 <span key={a.segment} className="mt-1 block text-[13px] text-warn">
@@ -146,7 +175,7 @@ export function PoolDetail({ poolId }: { poolId: string }) {
             <Pill href={`/swap?from=${quote.segment}&to=${base.segment}`} variant="outline">
               Swap
             </Pill>
-            <Pill href={p.market.path} arrow>
+            <Pill href={p.market.path} variant="outline">
               Open the market
             </Pill>
           </>
@@ -154,158 +183,128 @@ export function PoolDetail({ poolId }: { poolId: string }) {
       >
         <Stats
           items={[
-            { label: 'Price', value: fmtPrice(show(p.price), ref), sub: unit },
-            { label: '1h TWAP', value: p.twap?.price ? fmtPrice(show(p.twap.price), ref) : '—', sub: unit },
-            { label: 'Active liquidity', value: fixed(p.liquidity, 2), sub: 'in range now' },
-            { label: 'Volume', value: compact(p.volume[inverted ? 1 : 0]), sub: `${base.symbol}, all time` },
+            { label: 'In the pool', value: inQuote(worth), sub: `${p.positions.toLocaleString()} position${p.positions === 1 ? '' : 's'}` },
+            { label: 'Swapped, 24 h', value: volume === null ? '—' : inQuote(volume), sub: volume === null ? 'no history yet' : 'through this pool' },
+            { label: 'Earned, 24 h', value: fees === null ? '—' : inQuote(fees), sub: 'by everyone with liquidity in range' },
+            { label: 'Price', value: fmtPrice(price.toFixed(18), price), sub: p.change24h === null ? unit : `${unit}, ${percent(p.change24h)} in 24 h` },
           ]}
         />
       </PageHeader>
 
-      <div className="mx-auto mt-10 grid w-full max-w-[1200px] grid-cols-1 gap-8 px-4 sm:px-8 lg:grid-cols-[minmax(0,1fr)_380px]">
-        <section>
-          <h2 className="text-[22px] font-medium tracking-[-0.03em]">Your positions</h2>
-          {!w.trader ? (
-            <div className="mt-4 rounded-xl border">
-              <Nothing title="Your positions live here">Connect the QRDX Wallet to see what you have in this pool, and collect what it has earned.</Nothing>
+      <div className={cn(WRAP, 'mt-10 grid grid-cols-1 items-start gap-6 lg:mt-14 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-10')}>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+            <div>
+              <h2 className="text-[1.45rem] font-medium leading-tight tracking-[-0.03em] sm:text-[1.75rem]">Pick where you earn</h2>
+              <p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">Drag the band to where you think the price will be. The bars are the tokens waiting at each price: fewer around yours, more of the fee for you.</p>
             </div>
-          ) : mine.length === 0 ? (
-            <div className="mt-4 rounded-xl border">
-              <Nothing title="No positions yet">Choose a range beside, and an amount. The narrower the range, the more of each fee it earns while the price is inside.</Nothing>
+            <Segment label="Price history" value={span} onChange={(v) => setSpan(v as typeof span)} options={SPANS.map((x) => ({ value: x.id, label: x.label }))} />
+          </div>
+          <div className="mt-6 rounded-2xl border bg-card p-4 sm:p-6">
+            <RangeChart tick={tick} range={range} full={full} spacing={spacing} depth={depth} history={history} mine={mineRanges} onRange={setRange} base={base.symbol} quote={quote.symbol} />
+          </div>
+        </div>
+        <aside className={PANEL}>
+          <AddLiquidity
+            poolId={p.pool_id}
+            market={p.market}
+            spacing={spacing}
+            tick={tick}
+            active={Number(p.liquidity)}
+            paused={p.paused}
+            range={range}
+            full={full}
+            onRange={setRange}
+            draft={draft}
+            onDraft={setDraft}
+            balance={balance}
+            usd={usd}
+          />
+        </aside>
+      </div>
+
+      <div className={WRAP}>
+        <Section title="Your positions" text={mine.length ? 'Collect what they earned, or take out any part, whenever you like.' : undefined}>
+          {!w.trader ? (
+            <div className="rounded-2xl border border-dashed">
+              <Nothing title="Yours show up here">Connect the QRDX Wallet to see what you have in this pool and collect what it has earned.</Nothing>
+            </div>
+          ) : !account.data ? (
+            <Shimmer className="h-64 w-full rounded-2xl" />
+          ) : !mine.length ? (
+            <div className="rounded-2xl border border-dashed">
+              <Nothing title="Nothing here yet">Pick a range on the chart and an amount beside it. Your position shows up here with the next block.</Nothing>
             </div>
           ) : (
-            <div className="mt-4 space-y-3">
-              {mine.map((pos) => (
-                <PositionCard
-                  key={pos.position_id}
-                  pos={pos}
-                  t0={t0}
-                  t1={t1}
-                  market={p.market}
-                  busy={busy}
-                  onCollect={() => send(`c${pos.position_id}`, 'REMOVE_LIQUIDITY', { pool_id: poolId, position_id: pos.position_id, amount: '0' }, `Collect fees from ${t0.symbol}/${t1.symbol}`)}
-                  onRemove={() => send(`r${pos.position_id}`, 'REMOVE_LIQUIDITY', { pool_id: poolId, position_id: pos.position_id }, `Remove ${t0.symbol}/${t1.symbol} position`)}
-                />
+            <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-2">
+              {mine.map((x) => (
+                <PositionCard key={x.position_id} pos={x} market={p.market} now={price.toFixed(18)} usd={usd} />
               ))}
             </div>
           )}
-        </section>
+        </Section>
 
-        <section className="h-fit rounded-xl border bg-card p-5 lg:sticky lg:top-6">
-          <h2 className="text-[15px] font-medium tracking-tight">Add liquidity</h2>
-          <div className="mt-4">
-            <Segment fill label="Price range" value={range} onChange={(v) => setRange(v as typeof range)} options={RANGES.map((r) => ({ value: r.id, label: r.id === 'full' ? 'Full' : r.label }))} />
+        <Section
+          title="If the price moves"
+          text={
+            outside
+              ? 'This range is off the price for now. Drag across to see what it would hold.'
+              : `A pool sells what goes up and buys what goes down, so as the price leaves, you end up with more of the weaker token. Drag across to see how much.`
+          }
+        >
+          <WhatIf price={price} at={at} base={base.symbol} quote={quote.symbol} example={!(typed > 0 && side === draft.side)} />
+        </Section>
+
+        <Section title="What is in it">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+            <div className="rounded-2xl border bg-card p-5 sm:p-6">
+              <p className="text-[13px] text-muted-foreground">Tokens in every position</p>
+              <SplitBar
+                className="mt-5"
+                tall
+                label="Tokens in the pool by value"
+                parts={[
+                  { key: 'b', label: base.symbol, value: heldBase * price, text: compact(heldBase), look: 'full' },
+                  { key: 'q', label: quote.symbol, value: heldQuote, text: compact(heldQuote), look: 'light' },
+                ]}
+              />
+            </div>
+            <div className="rounded-2xl border bg-card p-5 sm:p-6">
+              <p className="text-[13px] text-muted-foreground">Who gets each fee</p>
+              <SplitBar
+                className="mt-5"
+                tall
+                label="How a swap's fee is shared"
+                parts={[
+                  { key: 'l', label: 'Liquidity in range', value: 70, text: '70%', look: 'full' },
+                  { key: 'c', label: 'Whoever opened the pool', value: 15, text: '15%', look: 'half' },
+                  { key: 't', label: 'Treasury', value: 10, text: '10%', look: 'light' },
+                  { key: 'v', label: 'Validators', value: 5, text: '5%', look: 'line' },
+                ]}
+              />
+            </div>
           </div>
-          <p className="num mt-3 text-xs leading-relaxed text-muted-foreground">
-            {range === 'full' ? '0' : fmtPrice(String(low), ref)} to {range === 'full' ? '∞' : fmtPrice(String(high), ref)} {unit}
-            <span className="block">Ticks {lower} to {upper}</span>
+          <p className="mt-5 flex items-center gap-1.5 text-xs text-muted-foreground">
+            Pool <span className="font-mono">{p.pool_id}</span>
+            {p.token1Asset.address && p.token1Asset.address !== 'QRDX' && <ExplorerLink id={p.token1Asset.address} />}
+            <span className="num">· active liquidity {fixed(p.liquidity, 2)} · prices step {showPrice((tickPrice(spacing) - 1) * 100, 1)}% at a time</span>
           </p>
-          <label className="field mt-4 flex h-12 items-center gap-3 px-3">
-            <input value={amount} onChange={(e) => setAmount(e.target.value.trim())} inputMode="decimal" placeholder="0.00" aria-label={`${(side === 0 ? t0 : t1).symbol} amount`} className="num min-w-0 flex-1 bg-transparent text-lg" />
-            <Segment
-              size="xs"
-              label="Deposit measured in"
-              value={String(side)}
-              onChange={(v) => setSide(Number(v) as 0 | 1)}
-              options={[
-                { value: '0', label: t0.symbol },
-                { value: '1', label: t1.symbol },
-              ]}
-            />
-          </label>
-          <div className="mt-4 space-y-2 border-y py-3 text-xs">
-            <Line k={`${t0.symbol} deposit`} v={q.data ? fmtSize(q.data.amount0) : '—'} sub={w.trader ? `bal ${fmtSize(balance(t0))}` : undefined} />
-            <Line k={`${t1.symbol} deposit`} v={q.data ? fmtSize(q.data.amount1) : '—'} sub={w.trader ? `bal ${fmtSize(balance(t1))}` : undefined} />
-            <Line k="Liquidity" v={q.data ? fixed(q.data.liquidity, 4) : '—'} />
-            {q.data && !q.data.in_range && <p className="text-warn">The price is outside this range: it earns no fees until the price moves into it.</p>}
-          </div>
-          <div className="mt-3">
-            {!w.trader ? (
-              <ConnectButton className="w-full" />
-            ) : (
-              <Button
-                className="w-full"
-                disabled={!!problem || busy !== null || !w.rightNetwork}
-                onClick={() =>
-                  send('add', 'ADD_LIQUIDITY', { pool_id: poolId, tick_lower: lower, tick_upper: upper, amount: q.data!.liquidity }, `Add liquidity to ${t0.symbol}/${t1.symbol}`)
-                }
-              >
-                {busy === 'add' ? 'Confirm in wallet…' : problem && problem !== 'Getting a quote…' ? problem : 'Add liquidity'}
-              </Button>
-            )}
-          </div>
-          {msg && <p className={cn('mt-2 text-xs', msg.ok ? 'text-bid' : 'text-ask')}>{msg.text}</p>}
-          <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
-            The deposit is what the node charges if the price has not moved when the block executes. The receipt carries the
-            position id.
-          </p>
-        </section>
+        </Section>
       </div>
     </main>
   )
 }
 
-/** One end of a position's range as its market quotes it; the ends of a full-range position are 0 and ∞. */
-function edge(price: string, inverted: boolean): string {
-  const v = inverted ? 1 / Number(price) : Number(price)
-  if (!(v > 1e-15)) return '0'
-  return v > 1e15 ? '∞' : fmtPrice(orientPrice(price, inverted))
-}
-
-function PositionCard({
-  pos,
-  t0,
-  t1,
-  market,
-  busy,
-  onCollect,
-  onRemove,
-}: {
-  pos: LpPosition
-  t0: ApiAsset
-  t1: ApiAsset
-  market: PoolDetailData['market']
-  busy: string | null
-  onCollect: () => void
-  onRemove: () => void
-}) {
+function Loading() {
   return (
-    <div className="num rounded-xl border bg-card p-4 text-xs">
-      <div className="flex items-center justify-between">
-        <span className="font-mono text-muted-foreground">{pos.position_id.slice(0, 12)}</span>
-        <span className={pos.in_range ? 'text-bid' : 'text-warn'}>{pos.in_range ? 'In range' : 'Out of range'}</span>
+    <main aria-busy="true">
+      <PageHeader back={{ href: '/pools', label: 'Pools' }} title={[{ text: 'Pool' }]} text="Reading it from the node.">
+        <Shimmer className="h-[104px] w-full rounded-xl" />
+      </PageHeader>
+      <div className={cn(WRAP, 'mt-14 grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,1fr)_400px]')}>
+        <Shimmer className="h-[560px] w-full rounded-2xl" />
+        <Shimmer className="h-[560px] w-full rounded-2xl" />
       </div>
-      <div className="mt-1">
-        Range {edge(market.inverted ? pos.price_upper : pos.price_lower, market.inverted)} to {edge(market.inverted ? pos.price_lower : pos.price_upper, market.inverted)} {market.quote.symbol} per {market.base.symbol}
-      </div>
-      <div className="mt-1 grid grid-cols-2 gap-1">
-        <span>
-          {fmtSize(pos.amount0)} {t0.symbol} + {fmtSize(pos.amount1)} {t1.symbol}
-        </span>
-        <span className="text-right text-bid">
-          fees {fmtSize(pos.fees0)} {t0.symbol} + {fmtSize(pos.fees1)} {t1.symbol}
-        </span>
-      </div>
-      <div className="mt-2 flex gap-2">
-        <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy !== null} onClick={onCollect}>
-          Collect fees
-        </Button>
-        <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy !== null} onClick={onRemove}>
-          Remove all
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-function Line({ k, v, sub }: { k: string; v: string; sub?: string }) {
-  return (
-    <div className="flex justify-between">
-      <span className="text-muted-foreground">{k}</span>
-      <span className="tabular">
-        {v}
-        {sub && <span className="ml-2 text-muted-foreground">{sub}</span>}
-      </span>
-    </div>
+    </main>
   )
 }

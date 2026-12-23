@@ -12,9 +12,10 @@ import { str } from '../decimal'
 import { isInverted } from '../pairs'
 import type { Net } from './net'
 import type { NodeUserVault } from './node'
-import { apiAsset } from './markets'
+import { apiAsset, perpCollateral } from './markets'
 import { orientFill } from './pnl'
 import { refForAddress, tokenIndex } from './resolve'
+import { mapLimit } from './util'
 
 const missing = (what: string) => new ApiError('not_implemented', `This network's node has no ${what} (qrdx-node's 2026-10 release adds it)`)
 
@@ -105,10 +106,24 @@ export function vaultView(v: NodeUserVault) {
   }
 }
 
-export async function vaults(net: Net) {
-  const list = await net.node.userVaults()
+/** What vaults are in: the network's perps collateral. Null when it has none (nothing can be deposited); left out when it could not be read. */
+async function vaultAsset(net: Net) {
+  const c = await perpCollateral(net)
+  if (c === null) return {}
+  return { collateral: c ? apiAsset(refForAddress(c, await tokenIndex(net))) : null }
+}
+
+/** Vaults a holder's shares are looked up in, the largest first: the node answers for one vault at a time. */
+const HOLDER_VAULTS = 60
+
+export async function vaults(net: Net, holder: string | null = null) {
+  let list = await net.node.userVaults()
   if (!list) throw missing('user vaults')
-  return { vaults: list.map(vaultView).sort((a, b) => Number(b.nav) - Number(a.nav)), source: 'node' as const, asOf: nowSec() }
+  if (holder) {
+    const asked = new Set([...list].sort((a, b) => Number(b.nav) - Number(a.nav)).slice(0, HOLDER_VAULTS).map((v) => v.vault))
+    list = await mapLimit(list, 6, async (v) => (asked.has(v.vault) ? ((await net.node.userVault(v.vault, holder).catch(() => null)) ?? v) : v))
+  }
+  return { vaults: list.map(vaultView).sort((a, b) => Number(b.nav) - Number(a.nav)), ...(await vaultAsset(net)), source: 'node' as const, asOf: nowSec() }
 }
 
 export async function vault(net: Net, address: string, holder: string | null) {
@@ -117,5 +132,5 @@ export async function vault(net: Net, address: string, holder: string | null) {
     if ((await net.node.userVaults()) === null) throw missing('user vaults')
     throw new ApiError('not_found', `No vault ${address}`)
   }
-  return { ...vaultView(v), source: 'node' as const, asOf: nowSec() }
+  return { ...vaultView(v), ...(await vaultAsset(net)), source: 'node' as const, asOf: nowSec() }
 }

@@ -19,7 +19,7 @@ export function grouped(parts: Part[]): Part[] {
  * Everything the account owns as 400 dots, each a quarter of a percent, set down column by column:
  * the largest part first. `active` lifts one part out of the rest; pointing at a dot asks for its part.
  */
-export function DotMap({ parts, total, active, onActive }: { parts: Part[]; total: number; active: string | null; onActive: (key: string | null) => void }) {
+export function DotMap({ parts, total, active, onActive, label = 'What the account is worth, by part' }: { parts: Part[]; total: number; active: string | null; onActive: (key: string | null) => void; label?: string }) {
   const [ref, w] = useWidth<HTMLDivElement>()
   const rows = w > 0 && w < 480 ? 20 : 10
   const cols = DOTS / rows
@@ -35,7 +35,7 @@ export function DotMap({ parts, total, active, onActive }: { parts: Part[]; tota
     <div
       ref={ref}
       role="img"
-      aria-label={`What the account is worth, by part: ${parts.map((p) => `${p.label} ${share(p.usd, total)}`).join(', ')}`}
+      aria-label={`${label}: ${parts.map((p) => `${p.label} ${share(p.usd, total)}`).join(', ')}`}
       className="dot-in grid grid-flow-col"
       style={{ gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
       onPointerMove={hit}

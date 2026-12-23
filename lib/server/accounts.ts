@@ -5,12 +5,15 @@
 
 import { VERIFIED_ASSETS, isNativeAsset, isTokenAddress, marketPath, preferredOrder } from '../assets'
 import { S, dec, mul, str } from '../decimal'
+import { buckets, priceTick, segments, tickPrice, tokensIn } from '../liquidity'
 import { isInverted, orientPrice } from '../pairs'
 import type { AccountFamily, AccountResponse, AccountSummary, AccountTrigger, AccountTwap, ApiAsset, SwapQuote } from '../types'
+import { cached } from './cache'
+import { poolStats } from './history'
 import { ApiError, nowSec } from './http'
-import { apiAsset } from './markets'
+import { apiAsset, historyMarketStats } from './markets'
 import type { Net } from './net'
-import type { NodePerpPosition, NodeSpotOrder, NodeTrigger, NodeTwap } from './node'
+import type { NodePerpPosition, NodePool, NodeSpotOrder, NodeTrigger, NodeTwap } from './node'
 import { refForAddress, resolveSegment, tokenIndex } from './resolve'
 import { mapLimit } from './util'
 
@@ -262,7 +265,32 @@ function twapView(t: NodeTwap, idx: Awaited<ReturnType<typeof tokenIndex>>): Acc
 
 // ─── Pools ─────────────────────────────────────────────────────────────────────
 
-export async function pools(net: Net, baseSeg?: string, quoteSeg?: string) {
+/** Pools read in full for `detail`, the ones with most positions first; the rest say so with nulls. */
+const DETAILED_POOLS = 24
+/** The shape drawn on a pool's card: this many steps, from half the price to twice it. */
+const SHAPE_STEPS = 48
+const SHAPE_REACH = Math.log(2) / Math.log(1.0001)
+
+/**
+ * What one read of a pool's ticks says: the tokens in its positions, and what lies around the price
+ * (each step's worth in the quote, low to high as the market is quoted).
+ */
+async function poolDepth(net: Net, p: NodePool, inverted: boolean): Promise<{ tokens: [string, string]; shape: number[] } | null> {
+  const full = await cached(net.key(`pool-depth:${p.pool_id}`), 20_000, () => net.node.pool(p.pool_id)).catch(() => null)
+  if (!full?.ticks) return null
+  const at = priceTick(Number(full.price))
+  const segs = segments(full.ticks)
+  const [x, y] = tokensIn(segs, at)
+  const price = tickPrice(at)
+  const steps = buckets(segs, at - SHAPE_REACH, at + SHAPE_REACH, SHAPE_STEPS, at).map((b) => {
+    const in1 = b.amount0 * price + b.amount1
+    return Number((inverted ? in1 / price : in1).toPrecision(6))
+  })
+  return { tokens: [plain(x), plain(y)], shape: inverted ? steps.reverse() : steps }
+}
+const plain = (n: number) => (n > 0 ? n.toFixed(6) : '0')
+
+export async function pools(net: Net, baseSeg?: string, quoteSeg?: string, detail = false) {
   const { node } = net
   const idx = await tokenIndex(net)
   let list
@@ -272,6 +300,15 @@ export async function pools(net: Net, baseSeg?: string, quoteSeg?: string) {
     list = await node.pools(b.ref.address, q.ref.address)
   } else {
     list = await node.pools()
+  }
+  const history = detail ? await poolStats(net, list.map((p) => p.pool_id)) : {}
+  const read = new Map<string, Awaited<ReturnType<typeof poolDepth>>>()
+  if (detail) {
+    const largest = [...list].sort((a, b) => b.positions - a.positions).slice(0, DETAILED_POOLS)
+    await mapLimit(largest, 6, async (p) => {
+      const [base] = preferredOrder(refForAddress(p.token0, idx), refForAddress(p.token1, idx))
+      read.set(p.pool_id, await poolDepth(net, p, isInverted(base.address!, p.token0)))
+    })
   }
   return {
     pools: list.map((p) => {
@@ -300,6 +337,13 @@ export async function pools(net: Net, baseSeg?: string, quoteSeg?: string) {
         paused: p.paused,
         holderAddress: p.holder_address,
         creator: p.creator,
+        ...(detail && {
+          /** In open positions now, uncollected fees apart: [token0, token1]. Null: not read. */
+          tokens: read.get(p.pool_id)?.tokens ?? null,
+          shape: read.get(p.pool_id)?.shape ?? null,
+          /** From the pool's recorded history, in the quote of `market`; null without one. */
+          ...historyMarketStats(history[p.pool_id], inverted),
+        }),
       }
     }),
     source: 'node' as const,
@@ -313,12 +357,16 @@ export async function pool(net: Net, poolId: string, twap?: number) {
   const idx = await tokenIndex(net)
   const [t0, t1] = [refForAddress(p.token0, idx), refForAddress(p.token1, idx)]
   const [base, quote] = preferredOrder(t0, t1)
+  const inverted = isInverted(base.address!, p.token0)
+  const history = await poolStats(net, [p.pool_id])
   return {
     ...p,
+    /** Of the last 24 h, from the pool's recorded history, in the quote of `market`; null without one. */
+    ...historyMarketStats(history[p.pool_id], inverted),
     token0Asset: apiAsset(t0),
     token1Asset: apiAsset(t1),
     /** The pair the way its market is quoted, and whether that turns the node's price around. */
-    market: { base: apiAsset(base), quote: apiAsset(quote), path: marketPath('spot', base.segment, quote.segment), inverted: isInverted(base.address!, p.token0) },
+    market: { base: apiAsset(base), quote: apiAsset(quote), path: marketPath('spot', base.segment, quote.segment), inverted },
     source: 'node',
     asOf: nowSec(),
   }
