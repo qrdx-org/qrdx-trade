@@ -214,7 +214,8 @@ export function heikinAshi(bars: Bar[]): Bar[] {
 export interface Plot {
   id: string
   title: string
-  kind: 'line' | 'histogram'
+  /** `step` holds each value to the next; `area` is filled down to zero, or to the foot of the price pane; `dots` joins nothing. */
+  kind: 'line' | 'histogram' | 'step' | 'area' | 'dots'
   /** The price pane, or a pane of its own (plots with the same name share it). */
   pane: string
   /** A theme colour name (`fg`, `bid`, `ask`, `warn`, `muted`) or a CSS colour. */
@@ -224,6 +225,44 @@ export interface Plot {
   values: Line
   /** Per-bar colours, for a histogram that changes sign. */
   colors?: (string | null)[]
+}
+
+/** The space between two lines (a script's fill). */
+export interface Band {
+  id: string
+  pane: string
+  a: Line
+  b: Line
+  opacity: number
+  /** Per bar; null draws nothing there. */
+  colors: (string | null)[]
+}
+
+/** Bars whose background a script colours. */
+export interface Shade {
+  id: string
+  /** One pane, or null for the whole height. */
+  pane: string | null
+  opacity: number
+  colors: (string | null)[]
+}
+
+/** A line, box or label a script put somewhere, by bar number and price. */
+export interface Shape {
+  id: string
+  kind: 'line' | 'box' | 'label'
+  pane: string
+  from: { bar: number; v: number }
+  to: { bar: number; v: number }
+  text: string
+  color: string
+  width: 1 | 2 | 3
+  dash: boolean
+  opacity: number
+  /** Carries on to the right edge. */
+  extend: boolean
+  /** Labels: over the point rather than under it. */
+  above: boolean
 }
 
 /** A level across a pane (RSI 70, a script's hline). */

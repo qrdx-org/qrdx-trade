@@ -8,15 +8,33 @@ import { notify } from '@/lib/alerts'
 import type { Bar } from '@/lib/chart/indicators'
 import { price as fmtPrice } from '@/lib/format'
 import { EXAMPLES } from '@/lib/script/examples'
-import { run, type RunOptions, type RunResult, type Signal } from '@/lib/script/run'
-import { fromHash } from '@/lib/script/share'
+import { LIBRARIES, type Library } from '@/lib/script/library'
+import { run, type Need, type RunOptions, type RunResult, type Signal } from '@/lib/script/run'
+import { fromHash, librariesFor } from '@/lib/script/share'
+import { sweep, type Tried } from '@/lib/script/sweep'
+import type { Answer, Job } from '@/lib/script/worker'
+import { useFeeds, type FeedSource, type Place } from './useFeeds'
+
+type Value = number | boolean | string
 
 export interface ScriptDoc {
   id: string
   name: string
   source: string
   /** Settings changed from their defaults, by name. */
-  inputs: Record<string, number | boolean>
+  inputs: Record<string, Value>
+  /** Libraries that came with it in a link, by name in lower case. */
+  libs?: Record<string, string>
+}
+
+/** What the chart shows, as it hands it over. */
+export interface Shown {
+  bars: Bar[]
+  interval: string
+  forming: boolean
+  /** Its API path, and whether its prices were converted to dollars. */
+  path: string
+  usd: boolean
 }
 
 export interface Costs {
@@ -32,20 +50,32 @@ interface Scripts {
   isExample: boolean
   open: (id: string) => void
   edit: (p: Partial<Pick<ScriptDoc, 'name' | 'source' | 'inputs'>>) => void
-  create: () => void
+  /** Opens a new script of the trader's own, as given. */
+  create: (from: Omit<ScriptDoc, 'id' | 'inputs'> & { inputs?: ScriptDoc['inputs'] }) => void
   remove: (id: string) => void
   onChart: boolean
   setOnChart: (v: boolean) => void
   costs: Costs
   setCosts: (c: Costs) => void
+  /** Libraries `use` finds: this trader's other scripts, those that came with this one, and the built-in ones. */
+  libraries: Library[]
+  /** The text of those this script uses that are not built in, for a link to carry. */
+  carried: Record<string, string>
+  /** Candles it reads besides the chart's, and whether any are still on their way. */
+  sources: FeedSource[]
+  waiting: boolean
   /** The last run and the bars it covered. */
   out: { result: RunResult; bars: Bar[] } | null
   interval: string
+  /** This site's API for the network on screen: "/api/v1". */
+  api: string | null
   running: boolean
   /** Perps can open shorts; on spot a sell only closes. */
   shorts: boolean
   /** The chart hands over what it shows. */
-  publish: (bars: Bar[], interval: string, forming: boolean, settled: boolean) => void
+  publish: (s: Shown, settled: boolean) => void
+  /** The test run once for each value of a setting; null when it cannot be. */
+  tryValues: (name: string, values: Value[]) => Promise<Tried[] | null>
   /** The editor is on screen: keep results coming even when they are not on the chart. */
   setWatching: (v: boolean) => void
   /** Copy a signal into the order form. It is the trader who sends it. */
@@ -63,6 +93,8 @@ export const useScripts = () => {
 
 const KEY = 'qrdx-trade:scripts'
 const LIMIT_MS = 4_000
+const SWEEP_MS = 20_000
+const NO_NEEDS: Need[] = []
 const fromExample = (id: string): ScriptDoc | null => {
   const e = EXAMPLES.find((x) => x.id === id)
   return e ? { id: e.id, name: e.name, source: e.source, inputs: {} } : null
@@ -73,7 +105,7 @@ interface Saved {
   current: string
   onChart: boolean
   /** Settings changed on an example that is otherwise untouched. */
-  inputs: Record<string, number | boolean>
+  inputs: Record<string, Value>
   costs: Costs | null
 }
 function read(): Saved {
@@ -81,7 +113,7 @@ function read(): Saved {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Saved> | null
     if (!s) return none
-    const mine = (Array.isArray(s.mine) ? s.mine : []).filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string' && typeof d.source === 'string').map((d) => ({ ...d, inputs: d.inputs && typeof d.inputs === 'object' ? d.inputs : {} }))
+    const mine = (Array.isArray(s.mine) ? s.mine : []).filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string' && typeof d.source === 'string').map((d) => ({ id: d.id, name: d.name, source: d.source, inputs: d.inputs && typeof d.inputs === 'object' ? d.inputs : {}, ...(d.libs && typeof d.libs === 'object' ? { libs: d.libs } : {}) }))
     const costs = s.costs && Number.isFinite(s.costs.fee) && Number.isFinite(s.costs.slippage) ? s.costs : null
     return { mine, current: typeof s.current === 'string' ? s.current : none.current, onChart: s.onChart === true, inputs: s.inputs && typeof s.inputs === 'object' ? s.inputs : {}, costs }
   } catch {
@@ -89,46 +121,57 @@ function read(): Saved {
   }
 }
 
-/** Runs in a worker, one job at a time; a script that takes too long is stopped with the worker. */
-function useRunner() {
+const here = ({ source, bars, opts, tries, id }: Job): Answer => (tries ? { id, tried: sweep(source, bars, opts, tries.name, tries.values) } : { id, result: run(source, bars, opts) })
+
+/** Runs in a worker, one job at a time; one that takes too long is stopped with the worker. Null: a later job took its place. */
+function useRunner(limit: number) {
   const worker = useRef<Worker | null | undefined>(undefined)
   const seq = useRef(0)
-  useEffect(() => () => worker.current?.terminate(), [])
-  return useCallback((source: string, bars: Bar[], opts: RunOptions): Promise<RunResult | null> => {
-    const id = ++seq.current
-    if (worker.current === undefined) {
-      try {
-        worker.current = new Worker(new URL('../../lib/script/worker.ts', import.meta.url))
-      } catch {
-        worker.current = null
+  useEffect(
+    () => () => {
+      worker.current?.terminate()
+      worker.current = undefined
+    },
+    []
+  )
+  return useCallback(
+    (job: Omit<Job, 'id'>): Promise<Answer | 'late' | null> => {
+      const id = ++seq.current
+      if (worker.current === undefined) {
+        try {
+          worker.current = new Worker(new URL('../../lib/script/worker.ts', import.meta.url))
+        } catch {
+          worker.current = null
+        }
       }
-    }
-    const w = worker.current
-    // Without workers it runs here: its work is bounded either way (lib/script/run.ts).
-    if (!w) return Promise.resolve(run(source, bars, opts))
-    return new Promise((resolve) => {
-      const done = (r: RunResult | null) => {
-        clearTimeout(timer)
-        w.removeEventListener('message', hear)
-        w.removeEventListener('error', broke)
-        resolve(id === seq.current ? r : null)
-      }
-      const hear = (e: MessageEvent<{ id: number; result: RunResult }>) => e.data.id === id && done(e.data.result)
-      const broke = () => {
-        w.terminate()
-        worker.current = null
-        done(run(source, bars, opts))
-      }
-      const timer = setTimeout(() => {
-        w.terminate()
-        worker.current = undefined
-        done({ ...run('plot(close)', []), ok: false, error: { message: 'This script took longer than 4 seconds, so it was stopped.', line: 1 } })
-      }, LIMIT_MS)
-      w.addEventListener('message', hear)
-      w.addEventListener('error', broke)
-      w.postMessage({ id, source, bars, opts })
-    })
-  }, [])
+      const w = worker.current
+      // Without workers it runs here: its work is bounded either way (lib/script/run.ts).
+      if (!w) return Promise.resolve(here({ ...job, id }))
+      return new Promise((resolve) => {
+        const done = (r: Answer | 'late') => {
+          clearTimeout(timer)
+          w.removeEventListener('message', hear)
+          w.removeEventListener('error', broke)
+          resolve(id === seq.current ? r : null)
+        }
+        const hear = (e: MessageEvent<Answer>) => e.data.id === id && done(e.data)
+        const broke = () => {
+          w.terminate()
+          worker.current = null
+          done(here({ ...job, id }))
+        }
+        const timer = setTimeout(() => {
+          w.terminate()
+          worker.current = undefined
+          done('late')
+        }, limit)
+        w.addEventListener('message', hear)
+        w.addEventListener('error', broke)
+        w.postMessage({ ...job, id } satisfies Job)
+      })
+    },
+    [limit]
+  )
 }
 
 export function ScriptProvider({ children, shorts, defaultFee, market }: { children: ReactNode; shorts: boolean; defaultFee: number; market: string }) {
@@ -155,11 +198,15 @@ export function ScriptProvider({ children, shorts, defaultFee, market }: { child
   const costs = saved.costs ?? { fee: defaultFee, slippage: 0.05 }
 
   const open = useCallback((id: string) => change((s) => ({ ...s, current: id, inputs: {} })), [change])
-  const create = useCallback(
-    () =>
+  const create = useCallback<Scripts['create']>(
+    ({ name, source, inputs = {}, libs }) =>
       change((s) => {
         const id = `s${Date.now().toString(36)}`
-        return { ...s, mine: [{ id, name: 'Untitled', source: '// Draw something, or signal a trade.\nplot(ema(close, 20), "EMA 20")\n', inputs: {} }, ...s.mine], current: id }
+        // A name is how other scripts use it, so two do not share one.
+        const names = new Set(s.mine.map((d) => d.name.toLowerCase()))
+        let own = name
+        for (let k = 2; names.has(own.toLowerCase()); k++) own = `${name} ${k}`
+        return { ...s, mine: [{ id, name: own, source, inputs, ...(libs ? { libs } : {}) }, ...s.mine], current: id }
       }),
     [change]
   )
@@ -186,7 +233,8 @@ export function ScriptProvider({ children, shorts, defaultFee, market }: { child
       history.replaceState(history.state, '', location.pathname + location.search)
       if (!got) return void toast({ icon: <Code2 className="h-3.5 w-3.5" />, title: 'That link’s script could not be read', body: 'It may have been cut short. Ask for it again.', ttl: 8_000 })
       change((s) => {
-        const known = s.mine.find((d) => d.source === got.source) ?? EXAMPLES.find((e) => e.source === got.source)
+        const libs = JSON.stringify(got.libs ?? {})
+        const known = s.mine.find((d) => d.source === got.source && JSON.stringify(d.libs ?? {}) === libs) ?? EXAMPLES.find((e) => e.source === got.source)
         if (known) return { ...s, current: known.id, inputs: {}, onChart: false }
         const id = `s${Date.now().toString(36)}`
         return { ...s, mine: [{ id, ...got, inputs: {} }, ...s.mine], current: id, inputs: {}, onChart: false }
@@ -200,11 +248,11 @@ export function ScriptProvider({ children, shorts, defaultFee, market }: { child
   }, [change])
 
   // ── What the chart shows, handed over at most once a second between bars ──
-  const [feed, setFeed] = useState<{ bars: Bar[]; interval: string; forming: boolean } | null>(null)
-  const held = useRef<{ timer: ReturnType<typeof setTimeout> | null; last: number; next: typeof feed }>({ timer: null, last: 0, next: null })
-  const publish = useCallback((bars: Bar[], interval: string, forming: boolean, settled: boolean) => {
+  const [feed, setFeed] = useState<Shown | null>(null)
+  const held = useRef<{ timer: ReturnType<typeof setTimeout> | null; last: number; next: Shown | null }>({ timer: null, last: 0, next: null })
+  const publish = useCallback((s: Shown, settled: boolean) => {
     const h = held.current
-    h.next = { bars, interval, forming }
+    h.next = s
     const push = () => {
       h.timer = null
       h.last = Date.now()
@@ -220,30 +268,65 @@ export function ScriptProvider({ children, shorts, defaultFee, market }: { child
   const [watching, setWatching] = useState(false)
   const [out, setOut] = useState<Scripts['out']>(null)
   const [running, setRunning] = useState(false)
-  const go = useRunner()
+  const go = useRunner(LIMIT_MS)
+  const tryOut = useRunner(SWEEP_MS)
   const active = saved.onChart || watching
   const inputsKey = JSON.stringify(current.inputs)
+
+  // ── Libraries: other scripts by their names, and those that came in the link ──
+  const ownLibs = useMemo(() => Object.fromEntries([...saved.mine].reverse().map((d) => [d.name.trim().toLowerCase(), d.source])), [saved.mine])
+  const known = useMemo(() => ({ ...ownLibs, ...current.libs }), [ownLibs, current.libs])
+  const libraries = useMemo<Library[]>(() => {
+    const own = Object.entries(known).filter(([n, src]) => n && src !== current.source && /^fn\s/m.test(src))
+    return [...own.map(([name, source]) => ({ name, about: name in ownLibs ? 'Your script' : 'Came with this script', source })), ...LIBRARIES.filter((l) => !(l.name in known))]
+  }, [known, ownLibs, current.source])
+  const carriedKey = JSON.stringify(librariesFor(current.source, known))
+  const carried = useMemo(() => JSON.parse(carriedKey) as Record<string, string>, [carriedKey])
+
+  // ── Candles it reads besides the chart's ──
+  const needs = out?.result.needs ?? NO_NEEDS
+  const place = useMemo<Place | null>(() => (feed ? { path: feed.path, usd: feed.usd, label: market } : null), [feed?.path, feed?.usd, market]) // eslint-disable-line react-hooks/exhaustive-deps
+  const step = feed && feed.bars.length > 1 && feed.bars[0].at === undefined ? feed.bars.slice(1).reduce((m, b, i) => Math.min(m, b.t - feed.bars[i].t), Infinity) : 0
+  const { feeds, sources, waiting } = useFeeds(needs, place, step, feed?.bars[feed.bars.length - 1]?.t ?? 0, active)
+
+  const opts = useMemo<RunOptions>(
+    () => ({ inputs: current.inputs, fee: costs.fee / 100, slippageBps: costs.slippage * 100, shorts, forming: feed?.forming, libraries: carried, feeds }),
+    [inputsKey, costs.fee, costs.slippage, shorts, feed?.forming, carried, feeds] // eslint-disable-line react-hooks/exhaustive-deps
+  )
   useEffect(() => {
     if (!active || !feed?.bars.length) return
     let stop = false
     setRunning(true)
     // Typing settles before it runs.
     const t = setTimeout(async () => {
-      const result = await go(current.source, feed.bars, { inputs: current.inputs, fee: costs.fee / 100, slippageBps: costs.slippage * 100, shorts, forming: feed.forming })
+      const got = await go({ source: current.source, bars: feed.bars, opts })
       if (stop) return
       setRunning(false)
+      if (!got) return
+      const result = got === 'late' ? { ...run('', []), ok: false, error: { message: 'This script took longer than 4 seconds, so it was stopped.', line: 1 } } : 'result' in got ? got.result : null
       if (result) setOut({ result, bars: feed.bars })
     }, 120)
     return () => {
       stop = true
       clearTimeout(t)
     }
-  }, [active, feed, current.source, inputsKey, costs.fee, costs.slippage, shorts, go]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, feed, current.source, opts, go])
+  const tryValues = useCallback<Scripts['tryValues']>(
+    async (name, values) => {
+      if (!feed?.bars.length || !values.length) return null
+      const got = await tryOut({ source: current.source, bars: feed.bars, opts, tries: { name, values } })
+      return got && got !== 'late' && 'tried' in got ? got.tried : null
+    },
+    [feed, current.source, opts, tryOut]
+  )
 
   const fill = useCallback(
     (s: Signal) => {
+      const at = String(Number(s.price.toPrecision(7)))
+      // An order that waits goes in as one: a limit for a better price, a stop for a worse one.
+      const how: TicketPatch = s.waits === 'trigger' ? { kind: 'stop', trigger: at } : s.waits === 'limit' || s.side !== 'close' ? { kind: 'limit', price: at } : { kind: 'market' }
       // A short is closed by buying. Reduce only, so that a close can never open the other side.
-      const p: TicketPatch = s.side === 'close' ? { side: s.closes === 'short' ? 'buy' : 'sell', kind: 'market', reduceOnly: true } : { side: s.side, kind: 'limit', price: String(Number(s.price.toPrecision(7))), reduceOnly: false }
+      const p: TicketPatch = s.side === 'close' ? { ...how, side: s.closes === 'short' ? 'buy' : 'sell', reduceOnly: true } : { ...how, side: s.side, reduceOnly: false }
       if (s.side !== 'close') {
         if (s.target !== null) p.tp = String(Number(s.target.toPrecision(7)))
         if (s.stop !== null) p.sl = String(Number(s.stop.toPrecision(7)))
@@ -253,27 +336,30 @@ export function ScriptProvider({ children, shorts, defaultFee, market }: { child
     [ticket]
   )
 
-  // A signal on a bar that closed while the script was on the chart: say so. It places nothing.
-  const seen = useRef<{ key: string; t: number } | null>(null)
+  // A signal on a bar that closed while the script was on the chart: say so, once. It places nothing.
+  const said = useRef<{ key: string; from: number; done: Set<string> } | null>(null)
   useEffect(() => {
-    if (!saved.onChart || !out?.result.ok || !feed) return
-    const key = `${market}|${feed.interval}|${current.id}|${current.source}|${inputsKey}`
+    // Until every candle it reads has arrived, what it says is not yet what it means.
+    if (!saved.onChart || !out?.result.ok || !feed || waiting) return
+    const key = `${market}|${feed.interval}|${current.id}|${current.source}|${inputsKey}|${carriedKey}`
     const closed = out.bars[out.bars.length - (feed.forming ? 2 : 1)]?.t ?? 0
-    const before = seen.current
-    seen.current = { key, t: closed }
-    if (!before || before.key !== key || closed <= before.t) return
-    for (const s of out.result.signals.filter((x) => x.t > before.t && x.t <= closed)) {
+    if (said.current?.key !== key) said.current = { key, from: closed, done: new Set() }
+    const { from, done } = said.current
+    const fresh = (t: number, what: string) => t > from && t <= closed && !done.has(`${t}|${what}`) && !!done.add(`${t}|${what}`)
+    for (const s of out.result.signals) {
+      if (!fresh(s.t, `${s.side}|${s.label}`)) continue
       const word = s.side === 'close' ? 'Close' : s.side === 'buy' ? 'Buy' : 'Sell'
       const title = `${current.name}: ${word.toLowerCase()} signal on ${market}`
-      const body = `${s.label} at ${fmtPrice(String(s.price), s.price)}. No order was placed.`
-      notify(title, body, `script-${s.t}`)
+      const body = `${s.label} ${s.waits ? `waiting at ${fmtPrice(String(s.price), s.price)}` : `at ${fmtPrice(String(s.price), s.price)}`}. No order was placed.`
+      notify(title, body, `script-${s.t}-${s.side}`)
       toast({ icon: <Code2 className="h-3.5 w-3.5" />, title, body, tone: s.side === 'buy' ? 'bid' : 'ask', ttl: 30_000, action: { label: 'Fill ticket', run: () => fill(s) } })
     }
-    for (const a of out.result.alerts.filter((x) => x.t > before.t)) {
+    for (const a of out.result.alerts) {
+      if (!fresh(a.t, `alert|${a.text}`)) continue
       notify(`${current.name} on ${market}`, a.text, `script-alert-${a.t}`)
       toast({ icon: <Code2 className="h-3.5 w-3.5" />, title: `${current.name} on ${market}`, body: a.text, ttl: 20_000 })
     }
-  }, [out]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [out, waiting]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const value = useMemo<Scripts>(
     () => ({
@@ -288,16 +374,22 @@ export function ScriptProvider({ children, shorts, defaultFee, market }: { child
       setOnChart: (v) => change((s) => ({ ...s, onChart: v })),
       costs,
       setCosts: (c) => change((s) => ({ ...s, costs: c })),
+      libraries,
+      carried,
+      sources,
+      waiting,
       out: active ? out : null,
       interval: feed?.interval ?? '',
+      api: feed ? feed.path.split('/').slice(0, 3).join('/') : null,
       running,
       shorts,
       publish,
+      tryValues,
       setWatching,
       fill,
       arrived,
     }),
-    [arrived, saved, out, feed?.interval, running, active, shorts, open, edit, create, remove, change, publish, fill, defaultFee] // eslint-disable-line react-hooks/exhaustive-deps
+    [arrived, saved, out, libraries, carried, sources, waiting, tryValues, feed?.interval, feed?.path, running, active, shorts, open, edit, create, remove, change, publish, fill, defaultFee] // eslint-disable-line react-hooks/exhaustive-deps
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

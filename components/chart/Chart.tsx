@@ -11,6 +11,7 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  LineType,
   PriceScaleMode,
   createChart,
   createSeriesMarkers,
@@ -28,11 +29,11 @@ import { useTheme } from 'next-themes'
 import { Bell, ChevronsRight, Copy, Crosshair, Minus, Plus } from 'lucide-react'
 import { MenuItem, Shimmer } from '@/components/motion'
 import { useTicket, useTicketDraft } from '@/components/trade/ticket/store'
-import { checkedParams, heikinAshi, indicatorDef, type Bar, type IndicatorInstance, type PaneLevel, type Plot } from '@/lib/chart/indicators'
+import { checkedParams, heikinAshi, indicatorDef, type Band, type Bar, type IndicatorInstance, type PaneLevel, type Plot, type Shade, type Shape } from '@/lib/chart/indicators'
 import type { Tool } from '@/lib/chart/drawings'
 import { withoutSpikes } from '@/lib/chart/levels'
 import { cssColor, plotColor } from '@/lib/chart/theme'
-import { priceDecimals, price as fmtPrice, size as fmtSize } from '@/lib/format'
+import { compact, priceDecimals, price as fmtPrice, size as fmtSize } from '@/lib/format'
 import { INTERVALS, SECONDS, useCandles, type ChartInterval } from '@/lib/hooks/useCandles'
 import { isTickInterval } from '@/lib/live-candles'
 import type { Candle } from '@/lib/types'
@@ -41,9 +42,21 @@ import { ChartToolbar, type ChartKind } from './ChartToolbar'
 import { Drawings, setAlert, ToolRail, useDrawings, type AlertTarget } from './Drawings'
 import { Legend } from './Legend'
 import { useScripts } from './ScriptContext'
+import { NO_INK, ScriptInk, type Ink } from './ScriptInk'
+import { StatTable } from './StatTable'
 import { TradeLines } from './TradeLines'
 import type { ChartTrading } from './types'
 
+const SHAPES = { dot: 'circle', up: 'arrowUp', down: 'arrowDown', square: 'square' } as const
+/** A number on the scale of a pane that is not prices. */
+const paneValue = (v: number) => (Math.abs(v) >= 10_000 ? compact(v) : Math.abs(v) >= 1 || v === 0 ? v.toFixed(2) : v.toPrecision(3).replace(/\.?0+$/, ''))
+/** A range that also takes in `values`. */
+function widened(r: AutoscaleInfo | null, values: number[]): AutoscaleInfo | null {
+  if (!values.length) return r
+  const has = r?.priceRange
+  return { ...r, priceRange: { minValue: values.reduce((a, b) => Math.min(a, b), has?.minValue ?? Infinity), maxValue: values.reduce((a, b) => Math.max(a, b), has?.maxValue ?? -Infinity) } }
+}
+const areaInk = (tint: (c: string, a?: number) => string, c: string) => ({ topLineColor: tint(c), topFillColor1: tint(c, 0.22), topFillColor2: tint(c, 0.04), bottomLineColor: tint(c), bottomFillColor1: tint(c, 0.04), bottomFillColor2: tint(c, 0.22) })
 const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour12: false })
 const PREFS = 'qrdx-trade:chart'
 
@@ -92,7 +105,23 @@ export interface Study {
   plots: Plot[]
   levels: PaneLevel[]
   hidden?: boolean
+  /** What else a script draws, with its bars counted from the chart's first. */
+  bands?: Band[]
+  shades?: Shade[]
+  shapes?: Shape[]
 }
+
+/** What `rgba(…)` a colour is, remembered: asking the page for its styles for every bar is slow. */
+function palette() {
+  const had = new Map<string, string>()
+  return (c: string, alpha = 1) => {
+    const k = `${c}|${alpha}`
+    let v = had.get(k)
+    if (!v) had.set(k, (v = plotColor(c, alpha)))
+    return v
+  }
+}
+const CLEAR = 'rgba(0,0,0,0)'
 
 /**
  * The market's chart: live candles (lib/hooks/useCandles) in seven styles, indicators and a script's
@@ -174,6 +203,8 @@ export function Chart({
 
   // ── Drawing the candles ──
   const drawnTo = useRef(-1)
+  /** Candles a script colours, by time. */
+  const painted = useRef<Map<number, string> | null>(null)
   const paint = useCallback((rows: Candle[], from: number | null, fresh: boolean) => {
     const main = mainRef.current
     const vol = volumeRef.current
@@ -185,7 +216,11 @@ export function Chart({
     const line = k === 'line' || k === 'area' || k === 'baseline'
     const bars = barsRef.current
     const shown = k === 'heikin' ? heikinAshi(bars) : bars
-    const point = (b: Bar) => (line ? { time: b.t as UTCTimestamp, value: b.c } : { time: b.t as UTCTimestamp, open: b.o, high: b.h, low: b.l, close: b.c })
+    const point = (b: Bar) => {
+      const c = painted.current?.get(b.t)
+      const own = c ? { color: k === 'hollow' && b.c >= b.o ? CLEAR : c, ...(k === 'bars' ? {} : { wickColor: c, borderColor: c }) } : {}
+      return line ? { time: b.t as UTCTimestamp, value: b.c } : { time: b.t as UTCTimestamp, open: b.o, high: b.h, low: b.l, close: b.c, ...own }
+    }
     const volume = (b: Bar) => ({ time: b.t as UTCTimestamp, value: b.v, color: b.c >= b.o ? cssColor('--bid', 0.28) : cssColor('--ask', 0.28) })
     const end = bars[bars.length - 1]
     if (from !== null && from >= rows.length - 3 && from > 0 && drawnTo.current >= 0) {
@@ -358,7 +393,7 @@ export function Chart({
     const key = `${basePath}|${interval}|${usd}|${newest}`
     const settled = settledAt.current !== key
     settledAt.current = key
-    publish(bars, interval, data?.kind === 'market' && !!data.live ? true : seconds > 0 && bars[bars.length - 1].t + seconds > Date.now() / 1000, settled)
+    publish({ bars, interval, forming: data?.kind === 'market' && !!data.live ? true : seconds > 0 && bars[bars.length - 1].t + seconds > Date.now() / 1000, path: basePath, usd }, settled)
   }, [bars, publish]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const studies = useMemo<Study[]>(
@@ -386,70 +421,147 @@ export function Chart({
     // The script saw slightly older bars: line its values up by time.
     const index = new Map(scriptOut.bars.map((b, i) => [b.t, i]))
     const own = (pane: string) => (pane === 'price' ? 'price' : `script:${pane}`)
+    const was = bars.map((b) => index.get(b.t) ?? -1)
+    const line = <T,>(v: (T | null)[]) => was.map((k) => (k < 0 ? null : v[k]))
+    // How far its first bar is from the chart's: a shape may start before one, or end after the last.
+    const at = was.findIndex((k) => k >= 0)
+    const by = at < 0 ? null : at - was[at]
+    const { result } = scriptOut
+    const trades = (result.report?.list ?? []).filter((t) => !t.part)
+    const place = (t: number) => (index.get(t) ?? 0) + (by ?? 0)
     return {
       id: 'script',
       name: scripts.current.name,
-      plots: scriptOut.result.plots.map((p) => ({
-        ...p,
-        id: `script:${p.id}`,
-        pane: own(p.pane),
-        values: bars.map((b) => (index.has(b.t) ? p.values[index.get(b.t)!] : null)),
-        ...(p.colors ? { colors: bars.map((b) => (index.has(b.t) ? p.colors![index.get(b.t)!] : null)) } : {}),
-      })),
-      levels: scriptOut.result.levels.map((l) => ({ ...l, pane: own(l.pane) })),
+      plots: result.plots.map((p) => ({ ...p, id: `script:${p.id}`, pane: own(p.pane), values: line(p.values), ...(p.colors ? { colors: line(p.colors) } : {}) })),
+      levels: result.levels.map((l) => ({ ...l, pane: own(l.pane) })),
+      bands: result.bands.map((f) => ({ ...f, pane: own(f.pane), a: line(f.a), b: line(f.b), colors: line(f.colors) })),
+      shades: result.shades.map((x) => ({ ...x, pane: x.pane === null ? null : own(x.pane), colors: line(x.colors) })),
+      shapes:
+        by === null
+          ? []
+          : [
+              ...result.shapes.map((x) => ({ ...x, pane: own(x.pane), from: { ...x.from, bar: x.from.bar + by }, to: { ...x.to, bar: x.to.bar + by } })),
+              // Each tested trade, from where it was opened to where it was closed.
+              ...trades.map((t, k): Shape => ({ id: `trade${k}`, kind: 'line', pane: 'price', from: { bar: place(t.entryT), v: t.entry }, to: { bar: place(t.exitT), v: t.exit }, text: '', color: t.pct > 0 ? 'bid' : 'ask', width: 1, dash: true, opacity: 0.55, extend: false, above: true })),
+            ],
     }
   }, [scriptOut, bars, scripts.current.name])
   const all = useMemo(() => [...studies, ...(scriptStudy ? [scriptStudy] : [])].filter((s) => !s.hidden), [studies, scriptStudy])
 
-  const drawn = useRef<{ api: unknown; shape: string; series: Map<string, ISeriesApi<SeriesType>>; lines: { s: ISeriesApi<SeriesType>; l: IPriceLine }[] }>({ api: null, shape: '', series: new Map(), lines: [] })
+  interface Laid {
+    api: unknown
+    shape: string
+    series: Map<string, ISeriesApi<SeriesType>>
+    lines: { s: ISeriesApi<SeriesType>; l: IPriceLine }[]
+    /** One for each pane, over its first series. */
+    inks: Map<string, { s: ISeriesApi<SeriesType>; ink: ScriptInk }>
+    tint: ReturnType<typeof palette>
+  }
+  const drawn = useRef<Laid>({ api: null, shape: '', series: new Map(), lines: [], inks: new Map(), tint: palette() })
   useEffect(() => {
     if (!api) return
     const plots = all.flatMap((s) => s.plots)
     const levels = all.flatMap((s) => s.levels)
-    const shape = JSON.stringify([plots.map((p) => [p.id, p.kind, p.pane, p.color, p.width, p.dash]), levels])
+    const [bands, shades, shapes] = [all.flatMap((s) => s.bands ?? []), all.flatMap((s) => s.shades ?? []), all.flatMap((s) => s.shapes ?? [])]
+    // A pane with levels or shapes but no line still needs a scale to put them on.
+    const bare = [...new Set([...levels, ...bands, ...shapes].map((x) => x.pane))].filter((p) => p !== 'price' && !plots.some((x) => x.pane === p))
+    const shape = JSON.stringify([plots.map((p) => [p.id, p.kind, p.pane, p.color, p.width, p.dash]), levels, bare])
     const d = drawn.current
     const { chart, series: main } = api
     if (d.api !== api || d.shape !== shape) {
       if (d.api === api) {
         for (const { s, l } of d.lines) if (s === main) main.removePriceLine(l)
+        const old = d.inks.get('price')
+        if (old) main.detachPrimitive(old.ink)
         d.series.forEach((s) => chart.removeSeries(s))
       }
-      drawn.current = { api, shape, series: new Map(), lines: [] }
+      const tint = d.api === api ? d.tint : palette()
+      drawn.current = { api, shape, series: new Map(), lines: [], inks: new Map(), tint }
       const panes = new Map<string, number>([['price', 0]])
       const first = new Map<string, ISeriesApi<SeriesType>>([['price', main]])
+      const paneOf = (p: string) => (panes.has(p) || panes.set(p, panes.size), panes.get(p)!)
+      const add = (p: string, id: string, s: ISeriesApi<SeriesType>) => {
+        if (!first.has(p)) first.set(p, s)
+        drawn.current.series.set(id, s)
+      }
       for (const p of plots) {
-        if (!panes.has(p.pane)) panes.set(p.pane, panes.size)
-        const pane = panes.get(p.pane)!
+        const pane = paneOf(p.pane)
         const label = pane > 0
-        const s = (
-          p.kind === 'histogram'
-            ? chart.addSeries(HistogramSeries, { color: plotColor(p.color, 0.5), lastValueVisible: false, priceLineVisible: false, priceFormat: { type: 'price', precision: 4, minMove: 0.0001 } }, pane)
-            : chart.addSeries(LineSeries, { color: plotColor(p.color), lineWidth: (p.width ?? 1) as 1 | 2 | 3, lineStyle: p.dash ? LineStyle.Dashed : LineStyle.Solid, lastValueVisible: label, priceLineVisible: false, crosshairMarkerVisible: label, ...(label ? { priceFormat: { type: 'price', precision: 2, minMove: 0.01 } } : {}) }, pane)
-        ) as ISeriesApi<SeriesType>
-        if (!first.has(p.pane)) first.set(p.pane, s)
-        drawn.current.series.set(p.id, s)
+        const common = { lastValueVisible: label && p.kind !== 'histogram', priceLineVisible: false, crosshairMarkerVisible: label, ...(label ? { priceFormat: { type: 'custom' as const, minMove: 0.0001, formatter: paneValue } } : {}) }
+        const width = (p.width ?? 1) as 1 | 2 | 3
+        // The levels of a pane of its own stay in view with its lines.
+        const own = levels.filter((l) => l.pane === p.pane).map((l) => l.value)
+        const reach = label && own.length ? { autoscaleInfoProvider: (original: () => AutoscaleInfo | null) => widened(original(), own) } : {}
+        add(
+          p.pane,
+          p.id,
+          (p.kind === 'histogram'
+            ? chart.addSeries(HistogramSeries, { ...common, ...reach, color: tint(p.color, 0.5) }, pane)
+            : p.kind === 'area' && label
+              ? // Filled to zero, on both sides of it.
+                chart.addSeries(BaselineSeries, { ...common, ...reach, baseValue: { type: 'price', price: 0 }, lineWidth: width, ...areaInk(tint, p.color) }, pane)
+              : p.kind === 'area'
+                ? chart.addSeries(AreaSeries, { ...common, lineColor: tint(p.color), topColor: tint(p.color, 0.18), bottomColor: tint(p.color, 0), lineWidth: width }, pane)
+                : chart.addSeries(LineSeries, { ...common, ...reach, color: tint(p.color), lineWidth: width, lineStyle: p.dash ? LineStyle.Dashed : LineStyle.Solid, lineType: p.kind === 'step' ? LineType.WithSteps : LineType.Simple, ...(p.kind === 'dots' ? { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: width + 0.5 } : {}) }, pane)) as ISeriesApi<SeriesType>
+        )
+      }
+      for (const p of bare) {
+        const values = [...levels.filter((l) => l.pane === p).map((l) => l.value), ...bands.filter((f) => f.pane === p).flatMap((f) => [...f.a, ...f.b]), ...shapes.filter((x) => x.pane === p).flatMap((x) => [x.from.v, x.to.v])].filter((v): v is number => v !== null)
+        const s = chart.addSeries(LineSeries, { color: CLEAR, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, priceFormat: { type: 'custom', minMove: 0.0001, formatter: paneValue }, autoscaleInfoProvider: () => widened(null, values) }, paneOf(p))
+        s.setData(bars.map((b) => ({ time: b.t as UTCTimestamp, value: values[0] ?? 0 })))
+        add(p, `bare:${p}`, s as ISeriesApi<SeriesType>)
       }
       for (const l of levels) {
         const s = first.get(l.pane)
-        if (s) drawn.current.lines.push({ s, l: s.createPriceLine({ price: l.value, color: plotColor(l.color, 0.6), lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: l.title ?? '' }) })
+        if (s) drawn.current.lines.push({ s, l: s.createPriceLine({ price: l.value, color: tint(l.color, 0.6), lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: l.title ?? '' }) })
       }
+      const font = `${getComputedStyle(document.body).getPropertyValue('--font-geist-mono').trim() || 'ui-monospace'}, ui-monospace, monospace`
+      first.forEach((s, pane) => {
+        const ink = new ScriptInk(chart, s, font)
+        s.attachPrimitive(ink)
+        drawn.current.inks.set(pane, { s, ink })
+      })
       chart.panes().forEach((pane, i) => pane.setStretchFactor(i === 0 ? Math.max(3, chart.panes().length * 1.4) : 1))
     }
+    const { series, inks, tint } = drawn.current
     for (const p of plots) {
-      const s = drawn.current.series.get(p.id)
+      const s = series.get(p.id)
       if (!s) continue
+      const fills = p.kind === 'area' && p.pane !== 'price'
       s.setData(
         p.values.map((v, i) => {
           const time = bars[i].t as UTCTimestamp
-          if (v === null || !Number.isFinite(v)) return { time }
+          if (v === null || !Number.isFinite(v)) {
+            // Steps rise where the next value is: after a gap, unseen on the bar before it.
+            const next = p.kind === 'step' && i > 0 ? p.values[i + 1] : null
+            return next == null ? { time } : { time, value: next, color: CLEAR }
+          }
           const c = p.colors?.[i]
           // The library joins a line across a gap: the last point before one ends it.
-          const ends = p.kind === 'line' && i < p.values.length - 1 && p.values[i + 1] === null
-          return { time, value: v, ...(ends ? { color: 'rgba(0,0,0,0)' } : c ? { color: plotColor(c, p.kind === 'histogram' ? 0.5 : 1) } : {}) }
+          const ends = p.kind !== 'histogram' && p.kind !== 'dots' && i < p.values.length - 1 && p.values[i + 1] === null
+          if (p.kind === 'area') {
+            if (fills) return { time, value: v, ...(ends ? areaInk(() => CLEAR, '') : c ? areaInk(tint, c) : {}) }
+            return { time, value: v, ...(ends ? { lineColor: CLEAR, topColor: CLEAR, bottomColor: CLEAR } : c ? { lineColor: tint(c), topColor: tint(c, 0.18), bottomColor: tint(c, 0) } : {}) }
+          }
+          return { time, value: v, ...(ends ? { color: CLEAR } : c ? { color: tint(c, p.kind === 'histogram' ? 0.5 : 1) } : {}) }
         }) as never
       )
     }
+    const any = bands.length || shades.length || shapes.length
+    inks.forEach(({ ink }, pane) => {
+      const on = (x: { pane: string | null }) => x.pane === pane
+      ink.set(!any ? NO_INK : ({ bands: bands.filter(on), shades: shades.filter((x) => x.pane === null || on(x)), shapes: shapes.filter(on) } satisfies Ink))
+    })
   }, [api, all, bars])
+
+  // ── Candles a script colours ──
+  const paintKey = scriptOut?.result.paint ? scriptOut : null
+  useEffect(() => {
+    if (!paintKey && !painted.current) return
+    const { tint } = drawn.current
+    painted.current = paintKey ? new Map(paintKey.bars.flatMap((b, i) => (paintKey.result.paint![i] ? [[b.t, tint(paintKey.result.paint![i]!)]] : []))) : null
+    if (shown.current.length) paint(shown.current, null, false)
+  }, [api, paintKey, paint, shown])
 
   // ── Marks: the account's own fills, and what the script marked ──
   const marksApi = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
@@ -496,8 +608,23 @@ export function Chart({
     for (const f of fills.values()) marks.push({ time: f.t as UTCTimestamp, position: f.side === 'buy' ? 'belowBar' : 'aboveBar', shape: 'circle', color: cssColor(f.side === 'buy' ? '--bid' : '--ask'), size: 0.7 })
     if (scriptOut) {
       const times = new Set(bars.map((b) => b.t))
-      for (const s of scriptOut.result.signals) if (times.has(s.t)) marks.push({ time: s.t as UTCTimestamp, position: s.side === 'buy' ? 'belowBar' : 'aboveBar', shape: s.side === 'buy' ? 'arrowUp' : s.side === 'sell' ? 'arrowDown' : 'square', color: cssColor(s.side === 'buy' ? '--bid' : s.side === 'sell' ? '--ask' : '--foreground'), text: s.label })
-      for (const m of scriptOut.result.marks) if (times.has(m.t)) marks.push({ time: m.t as UTCTimestamp, position: m.above ? 'aboveBar' : 'belowBar', shape: 'circle', color: plotColor(m.color), text: m.text, size: 0.6 })
+      const { signals, marks: own, report } = scriptOut.result
+      const mark = (t: number, m: Omit<SeriesMarker<Time>, 'time'>) => times.has(t) && marks.push({ time: t as UTCTimestamp, ...m } as SeriesMarker<Time>)
+      for (const s of signals) {
+        const color = cssColor(s.side === 'buy' ? '--bid' : s.side === 'sell' ? '--ask' : '--foreground')
+        const position = s.side === 'buy' ? 'belowBar' : 'aboveBar'
+        // An order that waits is not a trade yet: a dot where it was given, an arrow where it filled.
+        mark(s.t, s.waits ? { position, shape: 'circle', size: 0.5, color, text: s.label } : { position, shape: s.side === 'buy' ? 'arrowUp' : s.side === 'sell' ? 'arrowDown' : 'square', color, text: s.label })
+      }
+      const list = report?.list ?? []
+      const market = new Set(signals.filter((s) => !s.waits).map((s) => scriptOut.bars[s.bar + 1]?.t))
+      const waited = new Set<number>()
+      for (const t of list) {
+        const long = t.side === 'long'
+        if (!market.has(t.entryT) && !waited.has(t.entryT)) (waited.add(t.entryT), mark(t.entryT, { position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown', color: cssColor(long ? '--bid' : '--ask') }))
+        if (!t.open && !market.has(t.exitT)) mark(t.exitT, { position: long ? 'aboveBar' : 'belowBar', shape: 'square', size: 0.6, color: cssColor(t.pct > 0 ? '--bid' : '--ask'), ...(list.length <= 40 ? { text: t.reason } : {}) })
+      }
+      for (const m of own) mark(m.t, { position: m.above ? 'aboveBar' : 'belowBar', shape: SHAPES[m.shape], color: plotColor(m.color), text: m.text, size: m.shape === 'dot' ? 0.6 : 1 })
     }
     marksApi.current?.setMarkers(marks.sort((a, b) => Number(a.time) - Number(b.time)))
   }, [api, fills, scriptOut, bars.length]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -691,6 +818,8 @@ export function Chart({
               fills={fillsHere.map((f) => `You ${f.side === 'buy' ? 'bought' : 'sold'} ${fmtSize(String(f.amount))} at ${fmtPrice(String(f.cost / f.amount), f.cost / f.amount)}${f.n > 1 ? ` over ${f.n} fills` : ''}`)}
             />
           )}
+
+          {scriptOut && scriptOut.result.stats.length > 0 && <StatTable name={scripts.current.name} stats={scriptOut.result.stats} top={legendHeight + 6} height={plotHeight} />}
 
           {/* The price under the pointer: what can be done there. */}
           {hover && tool === 'cursor' && !usd && !menu && hover.y < plotHeight && (

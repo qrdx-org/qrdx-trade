@@ -188,14 +188,25 @@ describe('the backtest', () => {
   })
 
   it('every example runs, draws, and warns about nothing', () => {
-    // A market that swings about a level, and one that climbs with sharp dips: strategies differ in which they trade.
-    const markets = [wavy(300), flat(Array.from({ length: 300 }, (_, i) => 100 + i * 0.9 - (i % 40 > 33 ? (i % 40 - 33) * 5 : 0)))]
+    // Strategies differ in which markets they trade. 40 days of hours, so that a daily average of 21 has a value.
+    const N = 960
+    const hourly = (b: Bar[]) => b.map((x, i) => ({ ...x, t: 1_785_542_400 + i * 3600, h: x.h + 0.4, l: x.l - 0.4, v: 5 + (i % 7) }))
+    const market = (price: (i: number) => number) => hourly(flat(Array.from({ length: N }, (_, i) => price(i))))
+    const markets = [
+      hourly(wavy(N)),
+      market((i) => 100 + i * 0.9 - (i % 40 > 33 ? ((i % 40) - 33) * 5 : 0)), // climbs, with sharp dips
+      market((i) => 100 + 3 * Math.sin(i / 1.7) + 2 * Math.sin(i / 7.9)), // goes nowhere
+      market((i) => 100 + Math.floor(i / 50) * 12 + Math.min(12, Math.max(0, (i % 50) - 34)) + 0.3 * Math.sin(i / 1.7)), // rests, then climbs a step
+    ]
+    const waves = wavy(N)
+    const feeds = Object.fromEntries(['btc-usd', 'eth-usd'].map((m, k) => [`${m}|3600`, { bars: market((i) => waves[i].c + Math.sin(i / (5 + k)) * 4), asOf: 4e9 }]))
     for (const e of EXAMPLES) {
-      const [r, other] = markets.map((m) => run(e.source, m, { shorts: false, fee: 0.0005 }))
+      const [r, ...others] = markets.map((m) => run(e.source, m, { shorts: true, fee: 0.0005, feeds }))
       expect([e.id, r.error]).toEqual([e.id, undefined])
-      expect(r.warnings).toEqual([])
-      expect(r.plots.length).toBeGreaterThan(0)
-      if (e.kind === 'Strategy') expect([e.id, r.report!.list.length + other.report!.list.length > 0]).toEqual([e.id, true])
+      expect([e.id, r.warnings]).toEqual([e.id, []])
+      expect([e.id, r.plots.length + r.shapes.length + r.shades.length + r.levels.length > 0]).toEqual([e.id, true])
+      expect(e.source.split('\n')[0]).toMatch(/^\/\/ [A-Z\d`"].*\.$|^\/\/ [a-z]+(\(\)|:)/)
+      if (e.kind === 'Strategy') expect([e.id, [r, ...others].some((x) => x.report!.list.length > 0)]).toEqual([e.id, true])
     }
   })
 })

@@ -197,19 +197,71 @@ over it, placed with the chart's own scales (`useChartFrame.ts`).
 
 Indicators are in `lib/chart/indicators.ts`, drawings in `lib/chart/drawings.ts` (kept per market and
 browser). **QRDX Script** (`lib/script`) is a small language for a trader's own indicators, alerts and
-strategies: `lang.ts` parses it, `run.ts` runs it bar by bar, `worker.ts` keeps it off the main thread
-with a step limit. It has no access to the page, the network or the wallet.
+strategies. It has no access to the page, the network or the wallet.
 
-A strategy's backtest fills at the next bar's open, less slippage and fees, and a bar that reaches
-both stop and target counts as the stop. A live signal is shown, can raise an alert, and can be
-copied into the order form. **A script never places an order**: every order is sent from the form and
-signed in the wallet. Keep it that way.
+| File | What it does |
+| --- | --- |
+| `lang.ts` | Parses a script |
+| `core.ts` | What a built-in is made of, and what one may ask of the run |
+| `fn/*.ts` | The built-ins, a file for each few groups |
+| `run.ts` | Settles every name, then runs the script bar by bar |
+| `sim.ts` | The account its signals are tested on |
+| `feeds.ts` | Longer bars and other markets: names, API paths, putting bars together |
+| `library.ts`, `examples.ts` | Libraries and examples, written in QRDX Script |
+| `assist.ts`, `highlight.ts` | Completion, argument help and colours for an editor |
+| `sweep.ts` | One test over a range of a setting |
+| `share.ts`, `worker.ts` | Scripts in links; running off the main thread, with a work limit |
 
-A script can be shared as a link: `#script=` on a market's page carries its text, compressed
-(`lib/script/share.ts`). Opening one puts it in the editor beside the reader's own scripts,
-for them to read first; it goes on the chart only when they switch it on. The docs' script playgrounds open their scripts
-here the same way, and the docs site keeps a copy of `lib/script` (its `pnpm script:sync`), so a change
-to the language needs that run too.
+A strategy's test fills at the next bar's open, less slippage and fees, and a bar that reaches
+both stop and target counts as the stop; `sim.ts` lists every such rule. A live signal is shown, can
+raise an alert, and can be copied into the order form. **A script never places an order**: every order
+is sent from the form and signed in the wallet. Keep it that way.
+
+`higher("4h", x)` and `market("ETH", x)` read candles the chart does not hold. The run only lists them
+(`needs`); the page fetches them from this site's own API (`chart/useFeeds.ts`), says where each comes
+from, and runs the script again. Until then, and if they do not exist, they are missing, never guessed.
+Only bars that have closed are read, so a script cannot see ahead.
+
+A script can be shared as a link: `#script=` on a market's page carries its text and its author's
+libraries it uses, compressed (`lib/script/share.ts`). Opening one puts it in the editor beside the
+reader's own scripts, for them to read first; it goes on the chart only when they switch it on. The
+docs' script playgrounds open their scripts here the same way, and the docs site keeps a copy of
+`lib/script` (its `pnpm script:sync`), so a change to the language needs that run too.
+
+### Adding a function to QRDX Script
+
+A built-in is one entry in a file of `lib/script/fn`:
+
+```ts
+{
+  name: 'midrange',
+  sig: 'midrange(bars, shift = 0)',
+  about: 'The middle of the last bars’ range',
+  run: (c) => {
+    const w = c.recent(c.span(0))
+    const shift = c.num(1, 0)
+    return w && shift !== null ? (most(w.map((b) => b.h)) + least(w.map((b) => b.l))) / 2 + shift : null
+  },
+},
+```
+
+That is all: the reference, completion, argument help, colours, warnings and the docs' finder read the
+entry. What to know when writing one:
+
+- **`sig` is read by the runner.** A name followed by `:` is an option, `= 0` can be left out, and a
+  value may be given by its place or its name, so choose names a trader would type.
+- **`keeps: true`** (or `define(group, true, …)`) says it remembers earlier bars. A script that calls it
+  inside an `if` is then warned that it misses bars. Keep things with `c.keep`, `c.trail`, `c.tail`,
+  `c.ema`: each place in a script has its own memory.
+- **Read every argument exactly once a bar**, with `c.num`, `c.arg`, `c.span`, `c.list` or `c.opt`, before
+  any early return. An argument is an expression that may remember too.
+- **Give `null` until there is enough to go on.** Never a zero or a guess.
+- Loops over a window call `c.m.spend(n, c.line)`, so that a script stays within its work limit.
+- Old scripts keep working: a script's own function or name wins over a new built-in's.
+- Add its values to `tests/unit/script-functions.test.ts`, checked against another library.
+
+A group is a line in `GROUPS` and one in `fn/index.ts`. A function that can be written in QRDX Script
+itself may belong in `library.ts` instead: `use "name"` brings it in.
 
 ### Behaviour that follows from the chain
 
@@ -546,7 +598,7 @@ lib/
   portfolio.ts                          the portfolio's sums: shares, days, ranges, ticks
   liquidity.ts                          a range's amounts, share of fees and what-ifs (for reading)
   earn.ts                               vault exits and room, staking growth, waiting times
-  script/                               QRDX Script: parser, runner, examples, worker
+  script/                               QRDX Script: parser, runner, built-ins, test account, libraries, editor help
   oco.ts                                targets of OCO orders placed from this browser
   format.ts  types.ts
   hooks/useApi.ts                       polling reads of /api/v1

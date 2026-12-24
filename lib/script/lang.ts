@@ -1,8 +1,9 @@
 /**
  * QRDX Script: a small language for chart indicators and strategies, read top to bottom once per
  * bar. This file turns text into a tree; lib/script/run.ts walks it. There is no `eval` and no way
- * out of the language: a script can compute, plot and signal, and nothing else. It cannot reach the
- * page, the network, the wallet or an order.
+ * out of the language: a script can compute, draw and signal, and nothing else. It cannot reach the
+ * page, the wallet or an order. It can name another market or a longer interval, and is handed those
+ * candles by the page (lib/script/feeds.ts).
  *
  *   fast = ema(close, input("Fast", 9))
  *   slow = ema(close, input("Slow", 21))
@@ -10,45 +11,71 @@
  *   if crossover(fast, slow)
  *     buy("Cross up", stop: close - 2 * atr(14))
  *
- * Blocks are indented. `x[1]` is x one bar ago. `var x = 0` keeps x from bar to bar.
+ * Blocks are indented. `x[1]` is x one bar ago, or a list's second item. `var x = 0` keeps x from bar
+ * to bar. `fn` makes a function, on one line or as a block, and `use "name"` brings in a library's.
  */
 
 export class ScriptError extends Error {
+  /** The library the line is in, when it is not the script itself. */
+  library?: string
   constructor(message: string, public readonly line: number) {
     super(message)
     this.name = 'ScriptError'
   }
 }
 
+/** What a name stands for, settled before the first bar (lib/script/run.ts). */
+export type Sort = 'local' | 'global' | 'bar' | 'fn' | 'lib'
+
 export type Expr =
   | { k: 'num'; v: number; line: number }
   | { k: 'str'; v: string; line: number }
   | { k: 'bool'; v: boolean; line: number }
   | { k: 'na'; line: number }
-  | { k: 'name'; name: string; line: number }
+  | { k: 'name'; name: string; line: number; sort?: Sort }
   | { k: 'un'; op: '-' | 'not'; a: Expr; line: number }
-  | { k: 'bin'; op: string; a: Expr; b: Expr; line: number }
-  | { k: 'cond'; c: Expr; a: Expr; b: Expr; line: number }
+  /** `skips`: a side that is not needed is not worked out; set when it would remember nothing (lib/script/run.ts). */
+  | { k: 'bin'; op: string; a: Expr; b: Expr; line: number; skips?: boolean }
+  | { k: 'cond'; c: Expr; a: Expr; b: Expr; line: number; skips?: boolean }
   | { k: 'hist'; a: Expr; n: Expr; id: number; line: number }
-  | { k: 'call'; fn: string; args: Expr[]; named: Record<string, Expr>; id: number; line: number }
+  | { k: 'list'; items: Expr[]; line: number }
+  | { k: 'call'; fn: string; args: Expr[]; named: Map<string, Expr>; id: number; line: number }
 
+export type SetOp = '=' | '+=' | '-=' | '*=' | '/='
+export interface Param {
+  name: string
+  /** What it is when the caller leaves it out. */
+  or: Expr | null
+}
 export type Stmt =
-  | { k: 'set'; name: string; op: '=' | '+=' | '-='; e: Expr; line: number }
+  | { k: 'set'; name: string; op: SetOp; e: Expr; line: number }
   | { k: 'var'; name: string; e: Expr; line: number }
-  | { k: 'fn'; name: string; params: string[]; e: Expr; line: number }
+  /** `[a, b] = …`: a list's items, each under a name of its own. */
+  | { k: 'unpack'; names: string[]; e: Expr; line: number }
+  /** `xs[2] = …`: one item of a list. */
+  | { k: 'put'; list: Expr; at: Expr; op: SetOp; e: Expr; line: number }
+  | { k: 'fn'; name: string; params: Param[]; body: Stmt[]; line: number }
   | { k: 'if'; c: Expr; then: Stmt[]; other: Stmt[]; line: number }
-  | { k: 'for'; name: string; from: Expr; to: Expr; body: Stmt[]; line: number }
+  | { k: 'for'; name: string; from: Expr; to: Expr; by: Expr | null; body: Stmt[]; id: number; line: number }
+  | { k: 'each'; name: string; list: Expr; body: Stmt[]; id: number; line: number }
+  | { k: 'while'; c: Expr; body: Stmt[]; id: number; line: number }
+  | { k: 'break' | 'continue'; line: number }
+  | { k: 'return'; e: Expr | null; line: number }
+  | { k: 'use'; library: string; as: string | null; line: number }
   | { k: 'expr'; e: Expr; line: number }
 
 interface Token {
-  t: 'num' | 'str' | 'name' | 'op' | 'nl' | 'in' | 'out' | 'end'
+  t: 'num' | 'str' | 'name' | 'dot' | 'op' | 'nl' | 'in' | 'out' | 'end'
   v: string
   line: number
 }
 
-const OPS = ['==', '!=', '<=', '>=', ':=', '+=', '-=', '+', '-', '*', '/', '%', '<', '>', '=', '(', ')', '[', ']', ',', '?', ':']
+const OPS = ['==', '!=', '<=', '>=', ':=', '+=', '-=', '*=', '/=', '+', '-', '*', '/', '%', '<', '>', '=', '(', ')', '[', ']', ',', '?', ':']
 const WORDS = new Set(['if', 'else', 'for', 'to', 'var', 'fn', 'and', 'or', 'not', 'true', 'false', 'na'])
-export const KEYWORDS = [...WORDS]
+/** Words only where they mean something, so a script may still name something `by` or `use`. */
+const PLACED = ['while', 'break', 'continue', 'return', 'by', 'in', 'use', 'as']
+export const KEYWORDS = [...WORDS, ...PLACED]
+const ASSIGN = ['=', ':=', '+=', '-=', '*=', '/=']
 
 function tokenize(src: string): Token[] {
   const out: Token[] = []
@@ -95,6 +122,13 @@ function tokenize(src: string): Token[] {
           at += name[0].length
           continue
         }
+        // `ema(close, 9).rising(3)`: a function called on what comes before it.
+        const dot = /^\.([A-Za-z_]\w*)/.exec(rest)
+        if (dot) {
+          out.push({ t: 'dot', v: dot[1], line })
+          at += dot[0].length
+          continue
+        }
         if (rest[0] === '"' || rest[0] === "'") {
           const end = rest.indexOf(rest[0], 1)
           if (end < 0) throw new ScriptError('This text has no closing quote.', line)
@@ -129,10 +163,12 @@ export function parse(src: string): Stmt[] {
   let i = 0
   let id = 0
   let nest = 0
+  let inFn = false
+  let loops = 0
   const peek = () => toks[i]
-  const is = (v: string) => toks[i].t !== 'str' && toks[i].v === v
+  const is = (v: string) => toks[i].t !== 'str' && toks[i].t !== 'dot' && toks[i].v === v
   const take = (v: string) => (is(v) ? (i++, true) : false)
-  const show = (t: Token) => (t.t === 'nl' || t.t === 'end' ? 'the end of the line' : t.t === 'in' ? 'an indented line' : t.t === 'out' ? 'the end of the block' : `“${t.v}”`)
+  const show = (t: Token) => (t.t === 'nl' || t.t === 'end' ? 'the end of the line' : t.t === 'dot' ? `“.${t.v}”` : t.t === 'in' ? 'an indented line' : t.t === 'out' ? 'the end of the block' : `“${t.v}”`)
   const need = (v: string, why: string) => {
     if (!take(v)) throw new ScriptError(`Expected “${v}” ${why}, found ${show(peek())}.`, peek().line)
   }
@@ -165,6 +201,25 @@ export function parse(src: string): Stmt[] {
     }
     return a
   }
+  /** What follows an opening bracket, up to its closing one. */
+  const given = (name: string, first: Expr[], line: number): Expr => {
+    const args = first
+    const named = new Map<string, Expr>()
+    const callId = id++
+    while (!is(')')) {
+      const [a, b] = [toks[i], toks[i + 1]]
+      if (a.t === 'name' && b.t === 'op' && (b.v === ':' || b.v === '=')) {
+        i += 2
+        named.set(a.v, expr())
+      } else {
+        if (named.size) throw new ScriptError('Named arguments come after the others.', a.line)
+        args.push(expr())
+      }
+      if (!take(',')) break
+    }
+    need(')', `after the arguments of ${name}`)
+    return { k: 'call', fn: name, args, named, id: callId, line }
+  }
   const primary = (): Expr => {
     const t = toks[i++]
     if (t.t === 'num') return { k: 'num', v: Number(t.v), line: t.line }
@@ -174,39 +229,38 @@ export function parse(src: string): Stmt[] {
       need(')', 'to close the bracket')
       return e
     }
+    if (t.v === '[' && t.t === 'op') {
+      const items: Expr[] = []
+      while (!is(']')) {
+        items.push(expr())
+        if (!take(',')) break
+      }
+      need(']', 'to close the list')
+      return { k: 'list', items, line: t.line }
+    }
     if (t.t === 'name') {
       if (t.v === 'true' || t.v === 'false') return { k: 'bool', v: t.v === 'true', line: t.line }
       if (t.v === 'na' && !is('(')) return { k: 'na', line: t.line }
       if (WORDS.has(t.v) && t.v !== 'na') throw new ScriptError(`“${t.v}” cannot be used as a value.`, t.line)
-      if (!take('(')) return { k: 'name', name: t.v, line: t.line }
-      const args: Expr[] = []
-      const named: Record<string, Expr> = {}
-      const callId = id++
-      while (!is(')')) {
-        const [a, b] = [toks[i], toks[i + 1]]
-        if (a.t === 'name' && b.t === 'op' && (b.v === ':' || b.v === '=')) {
-          i += 2
-          named[a.v] = expr()
-        } else {
-          if (Object.keys(named).length) throw new ScriptError('Named arguments come after the others.', a.line)
-          args.push(expr())
-        }
-        if (!take(',')) break
-      }
-      need(')', `after the arguments of ${t.v}`)
-      return { k: 'call', fn: t.v, args, named, id: callId, line: t.line }
+      return take('(') ? given(t.v, [], t.line) : { k: 'name', name: t.v, line: t.line }
     }
     throw new ScriptError(`Expected a value, found ${show(t)}.`, t.line)
   }
   const postfix = (): Expr => {
     let a = primary()
-    while (is('[')) {
-      const line = toks[i++].line
-      const n = expr()
-      need(']', 'after the number of bars')
-      a = { k: 'hist', a, n, id: id++, line }
+    for (;;) {
+      const t = peek()
+      if (is('[')) {
+        i++
+        const n = expr()
+        need(']', 'after the number of bars')
+        a = { k: 'hist', a, n, id: id++, line: t.line }
+      } else if (t.t === 'dot') {
+        i++
+        need('(', `after “.${t.v}”`)
+        a = given(t.v, [a], t.line)
+      } else return a
     }
-    return a
   }
   const unary = (): Expr => {
     const line = peek().line
@@ -237,6 +291,31 @@ export function parse(src: string): Stmt[] {
     if (peek().t === 'out') i++
     return body
   }
+  /** A block that may be left early. */
+  const loop = (what: string): Stmt[] => {
+    loops++
+    const body = block(what)
+    loops--
+    return body
+  }
+  /** `[a, b] =` ahead, and the names in it. */
+  const unpacked = (): string[] | null => {
+    const names: string[] = []
+    let k = i + 1
+    for (;;) {
+      if (toks[k]?.t !== 'name' || WORDS.has(toks[k].v)) return null
+      names.push(toks[k++].v)
+      if (toks[k]?.t === 'op' && toks[k].v === ',') k++
+      else break
+    }
+    if (toks[k]?.v !== ']' || toks[k + 1]?.t !== 'op' || !['=', ':='].includes(toks[k + 1].v)) return null
+    i = k + 2
+    return names
+  }
+  const setOp = (): SetOp => {
+    const v = toks[i++].v
+    return v === ':=' ? '=' : (v as SetOp)
+  }
   const ifStmt = (line: number): Stmt => {
     const c = expr()
     const then = block('if')
@@ -255,10 +334,12 @@ export function parse(src: string): Stmt[] {
     if (is('else')) throw new ScriptError('This “else” has no “if” above it.', line)
     if (take('for')) {
       const name = ident('after “for”')
+      if (take('in')) return { k: 'each', name, list: expr(), body: loop('for'), id: id++, line }
       need('=', 'after the loop’s name')
       const from = expr()
       need('to', 'between the loop’s first and last number')
-      return { k: 'for', name, from, to: expr(), body: block('for'), line }
+      const to = expr()
+      return { k: 'for', name, from, to, by: take('by') ? expr() : null, body: loop('for'), id: id++, line }
     }
     if (take('var')) {
       const name = ident('after “var”')
@@ -269,30 +350,93 @@ export function parse(src: string): Stmt[] {
     }
     if (take('fn')) {
       const name = ident('after “fn”')
+      if (name.includes('.')) throw new ScriptError(`A function’s name has no dot in it: “${name}”.`, line)
+      if (inFn) throw new ScriptError('A function cannot be made inside another.', line)
       need('(', 'after the function’s name')
-      const params: string[] = []
+      const params: Param[] = []
       while (!is(')')) {
-        params.push(ident('for the argument'))
+        const p = ident('for the argument')
+        const or = take('=') || take(':') ? expr() : null
+        if (!or && params.some((x) => x.or)) throw new ScriptError(`“${p}” needs a value to fall back on, since one before it has one.`, line)
+        if (params.some((x) => x.name === p)) throw new ScriptError(`${name} has two arguments called “${p}”.`, line)
+        params.push({ name: p, or })
         if (!take(',')) break
       }
       need(')', 'after the arguments')
-      need('=', 'before what the function returns')
-      const e = expr()
-      endLine()
-      return { k: 'fn', name, params, e, line }
+      let body: Stmt[]
+      if (take('=')) {
+        body = [{ k: 'return', e: expr(), line }]
+        endLine()
+      } else {
+        if (peek().t !== 'nl') throw new ScriptError(`Expected “=” and what ${name} gives back, or an indented block, found ${show(peek())}.`, line)
+        const outer = loops
+        inFn = true
+        loops = 0
+        body = block('fn')
+        inFn = false
+        loops = outer
+      }
+      return { k: 'fn', name, params, body, line }
     }
     const op = toks[i + 1]
-    if (t.t === 'name' && !WORDS.has(t.v) && op.t === 'op' && ['=', ':=', '+=', '-='].includes(op.v)) {
-      i += 2
+    const sets = op?.t === 'op' && ASSIGN.includes(op.v)
+    if (t.t === 'name' && !WORDS.has(t.v) && sets) {
+      i++
+      const how = setOp()
+      if (t.v.includes('.')) throw new ScriptError(`“${t.v}” belongs to a library: it can be read, not set.`, line)
       const e = expr()
       endLine()
-      return { k: 'set', name: t.v, op: op.v === ':=' ? '=' : (op.v as '=' | '+=' | '-='), e, line }
+      return { k: 'set', name: t.v, op: how, e, line }
+    }
+    if (t.t === 'name' && !sets) {
+      const alone = op?.t === 'nl' || op?.t === 'end' || op?.t === 'out'
+      if (t.v === 'while') {
+        i++
+        return { k: 'while', c: expr(), body: loop('while'), id: id++, line }
+      }
+      if ((t.v === 'break' || t.v === 'continue') && alone) {
+        if (!loops) throw new ScriptError(`“${t.v}” belongs inside a loop.`, line)
+        i++
+        endLine()
+        return { k: t.v, line }
+      }
+      if (t.v === 'return') {
+        if (!inFn) throw new ScriptError('“return” belongs inside a function.', line)
+        i++
+        const e = alone ? null : expr()
+        endLine()
+        return { k: 'return', e, line }
+      }
+      if (t.v === 'use' && op?.t === 'str') {
+        i += 2
+        const as = take('as') ? ident('after “as”') : null
+        if (as?.includes('.')) throw new ScriptError(`“${as}”: a library’s short name has no dot in it.`, line)
+        endLine()
+        return { k: 'use', library: op.v.trim(), as, line }
+      }
+    }
+    const names = t.t === 'op' && t.v === '[' ? unpacked() : null
+    if (names) {
+      const e = expr()
+      endLine()
+      return { k: 'unpack', names, e, line }
     }
     const e = expr()
+    if (e.k === 'hist' && peek().t === 'op' && ASSIGN.includes(peek().v)) {
+      const how = setOp()
+      const v = expr()
+      endLine()
+      return { k: 'put', list: e.a, at: e.n, op: how, e: v, line }
+    }
     endLine()
     return { k: 'expr', e, line }
   }
   const out: Stmt[] = []
   while (peek().t !== 'end') out.push(stmt())
   return out
+}
+
+/** The libraries a script names, without running it. */
+export function librariesOf(src: string): string[] {
+  return [...new Set([...src.matchAll(/^\s*use\s+(?:"([^"\n]*)"|'([^'\n]*)')/gm)].map((m) => (m[1] ?? m[2]).trim()).filter(Boolean))]
 }
