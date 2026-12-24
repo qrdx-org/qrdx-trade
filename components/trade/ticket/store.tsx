@@ -39,6 +39,8 @@ export interface TicketPatch {
   size?: string
   tp?: string
   sl?: string
+  /** Perps: only ever makes the position smaller. */
+  reduceOnly?: boolean
   /** What a market order spends: the quote for a buy, the base for a sale. */
   spend?: string
   /** A resting order to cancel in the same step, its funds going into this one; '' to leave it after all. */

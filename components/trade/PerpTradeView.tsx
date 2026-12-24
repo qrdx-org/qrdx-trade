@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { Chart } from '@/components/chart/Chart'
 import { ScriptPanel } from '@/components/chart/ScriptPanel'
-import { ScriptProvider } from '@/components/chart/ScriptContext'
+import { ScriptProvider, useScripts } from '@/components/chart/ScriptContext'
 import { Notice, Terminal, TerminalSkeleton } from '@/components/terminal/Terminal'
 import { useAccountTabs, type AccountTab } from '@/components/trade/AccountPanel'
 import { HeaderStat, MarketHeader } from '@/components/trade/MarketHeader'
@@ -73,6 +73,10 @@ function Perp({ m, api, book, trades, account }: { m: PerpMarket; api: string; b
   const { patch } = useTicket()
   const [focus, setFocus] = useState(false)
   const [tab, setTab] = useState('positions')
+  const { arrived } = useScripts()
+  useEffect(() => {
+    if (arrived) setTab('scripts')
+  }, [arrived])
   const now = useNow()
   const pick = useCallback((price: string) => patch({ price, kind: 'limit' }), [patch])
   const mine = useMemo(() => (account?.perp?.orders ?? []).filter((o) => o.market_id === m.id).map((o) => o.price), [account?.perp?.orders, m.id])

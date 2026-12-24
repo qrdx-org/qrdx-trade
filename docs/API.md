@@ -746,6 +746,7 @@ withdrawable, lockupSeconds, positions, holding }`. With `holder`, `holding` is 
 value, unlock }` (in the list: for the 60 largest vaults). `collateral`, beside them, is the asset vaults
 are in; `null` on a network whose perps have no collateral set, where the node refuses every deposit, and
 absent when it could not be read. A share costs 1 when a vault starts, so `shareValue − 1` is its return. Join with `VAULT_DEPOSIT {vault, amount}`, leave with `VAULT_WITHDRAW {vault,
+
 shares}`; the leader trades the vault by signing for it (`sender` the vault).
 
 ### `GET /api/v1/tickers`

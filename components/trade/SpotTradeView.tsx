@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { BadgeCheck, ExternalLink } from 'lucide-react'
 import { Chart } from '@/components/chart/Chart'
 import { ScriptPanel } from '@/components/chart/ScriptPanel'
-import { ScriptProvider } from '@/components/chart/ScriptContext'
+import { ScriptProvider, useScripts } from '@/components/chart/ScriptContext'
 import { Notice, Terminal, TerminalSkeleton } from '@/components/terminal/Terminal'
 import { BalancesTable, HoldingsTable, SpotOrdersTable, useAccountTabs, type AccountTab } from '@/components/trade/AccountPanel'
 import { HeaderStat, MarketHeader } from '@/components/trade/MarketHeader'
@@ -82,6 +82,10 @@ function Spot({ m, api, book, trades, pair }: { m: SpotMarket; api: string; book
   const { patch } = useTicket()
   const [focus, setFocus] = useState(false)
   const [tab, setTab] = useState('holdings')
+  const { arrived } = useScripts()
+  useEffect(() => {
+    if (arrived) setTab('scripts')
+  }, [arrived])
   const pick = useCallback((price: string) => patch({ price, kind: 'limit' }), [patch])
 
   const ref = Number(m.last ?? m.indexPrice ?? 1)

@@ -9,6 +9,7 @@ import type { Bar } from '@/lib/chart/indicators'
 import { price as fmtPrice } from '@/lib/format'
 import { EXAMPLES } from '@/lib/script/examples'
 import { run, type RunOptions, type RunResult, type Signal } from '@/lib/script/run'
+import { fromHash } from '@/lib/script/share'
 
 export interface ScriptDoc {
   id: string
@@ -49,6 +50,8 @@ interface Scripts {
   setWatching: (v: boolean) => void
   /** Copy a signal into the order form. It is the trader who sends it. */
   fill: (s: Signal) => void
+  /** Grows by one when a link brings a script, for the page to show the editor. */
+  arrived: number
 }
 
 const Ctx = createContext<Scripts | null>(null)
@@ -174,6 +177,28 @@ export function ScriptProvider({ children, shorts, defaultFee, market }: { child
     [change]
   )
 
+  // A script in the link (lib/script/share.ts; the docs' “Open in Trade”): into the editor, never straight onto the chart.
+  const [arrived, setArrived] = useState(0)
+  useEffect(() => {
+    const read = async () => {
+      if (!location.hash.includes('script=')) return
+      const got = await fromHash(location.hash)
+      history.replaceState(history.state, '', location.pathname + location.search)
+      if (!got) return void toast({ icon: <Code2 className="h-3.5 w-3.5" />, title: 'That link’s script could not be read', body: 'It may have been cut short. Ask for it again.', ttl: 8_000 })
+      change((s) => {
+        const known = s.mine.find((d) => d.source === got.source) ?? EXAMPLES.find((e) => e.source === got.source)
+        if (known) return { ...s, current: known.id, inputs: {}, onChart: false }
+        const id = `s${Date.now().toString(36)}`
+        return { ...s, mine: [{ id, ...got, inputs: {} }, ...s.mine], current: id, inputs: {}, onChart: false }
+      })
+      setArrived((n) => n + 1)
+      toast({ icon: <Code2 className="h-3.5 w-3.5" />, title: `Opened “${got.name}”`, body: 'Read it, then switch it on with On chart.', ttl: 8_000 })
+    }
+    void read()
+    window.addEventListener('hashchange', read)
+    return () => window.removeEventListener('hashchange', read)
+  }, [change])
+
   // ── What the chart shows, handed over at most once a second between bars ──
   const [feed, setFeed] = useState<{ bars: Bar[]; interval: string; forming: boolean } | null>(null)
   const held = useRef<{ timer: ReturnType<typeof setTimeout> | null; last: number; next: typeof feed }>({ timer: null, last: 0, next: null })
@@ -217,7 +242,8 @@ export function ScriptProvider({ children, shorts, defaultFee, market }: { child
 
   const fill = useCallback(
     (s: Signal) => {
-      const p: TicketPatch = s.side === 'close' ? { side: 'sell', kind: 'market' } : { side: s.side, kind: 'limit', price: String(Number(s.price.toPrecision(7))) }
+      // A short is closed by buying. Reduce only, so that a close can never open the other side.
+      const p: TicketPatch = s.side === 'close' ? { side: s.closes === 'short' ? 'buy' : 'sell', kind: 'market', reduceOnly: true } : { side: s.side, kind: 'limit', price: String(Number(s.price.toPrecision(7))), reduceOnly: false }
       if (s.side !== 'close') {
         if (s.target !== null) p.tp = String(Number(s.target.toPrecision(7)))
         if (s.stop !== null) p.sl = String(Number(s.stop.toPrecision(7)))
@@ -269,8 +295,9 @@ export function ScriptProvider({ children, shorts, defaultFee, market }: { child
       publish,
       setWatching,
       fill,
+      arrived,
     }),
-    [saved, out, feed?.interval, running, active, shorts, open, edit, create, remove, change, publish, fill, defaultFee] // eslint-disable-line react-hooks/exhaustive-deps
+    [arrived, saved, out, feed?.interval, running, active, shorts, open, edit, create, remove, change, publish, fill, defaultFee] // eslint-disable-line react-hooks/exhaustive-deps
   )
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

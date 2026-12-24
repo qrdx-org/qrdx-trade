@@ -5,6 +5,7 @@ import { BookOpen, Boxes, Github } from 'lucide-react'
 import { RollingNumber } from '@/components/motion'
 import { useApi } from '@/lib/hooks/useApi'
 import { useStreamHeight } from '@/lib/hooks/useNodeStream'
+import { docs } from '@/lib/links'
 import { useNet } from '@/lib/wallet/WalletContext'
 import { cn } from '@/lib/utils'
 
@@ -74,7 +75,7 @@ export function StatusBar() {
         <a href={apiBase} target="_blank" rel="noopener noreferrer" className="num hover:text-foreground">
           API: {apiBase}
         </a>
-        <a href="https://github.com/qrdx-org/qrdx-trade/blob/main/docs/API.md" target="_blank" rel="noopener noreferrer" className="hidden items-center gap-1 hover:text-foreground md:flex">
+        <a href={docs.home} target="_blank" rel="noopener noreferrer" className="hidden items-center gap-1 hover:text-foreground md:flex">
           <BookOpen className="h-3 w-3" /> Docs
         </a>
         <a href={network.explorerUrl} target="_blank" rel="noopener noreferrer" className="hidden hover:text-foreground md:inline">

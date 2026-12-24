@@ -15,7 +15,8 @@ interface Entry<T> {
 const store = new Map<string, Entry<unknown>>()
 const MAX_ENTRIES = 2_000
 
-export async function cached<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
+/** `ttlMs` may depend on what was loaded: a poor answer need not be kept as long as a good one. */
+export async function cached<T>(key: string, ttlMs: number | ((value: T) => number), load: () => Promise<T>): Promise<T> {
   const now = Date.now()
   const hit = store.get(key) as Entry<T> | undefined
   if (hit) {
@@ -24,7 +25,7 @@ export async function cached<T>(key: string, ttlMs: number, load: () => Promise<
   }
   const pending = load().then(
     (value) => {
-      store.set(key, { value, expires: Date.now() + ttlMs })
+      store.set(key, { value, expires: Date.now() + (typeof ttlMs === 'function' ? ttlMs(value) : ttlMs) })
       return value
     },
     (err) => {

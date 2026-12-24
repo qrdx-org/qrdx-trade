@@ -83,6 +83,7 @@ export function PerpOrderForm({ market, book, account }: { market: PerpMarket; b
       if (!p.kind) setKind('stop')
     }
     if (p.size !== undefined) (setSizeIn('base'), setSizeText(p.size))
+    if (p.reduceOnly !== undefined) setReduceOnly(p.reduceOnly)
     if (p.tp !== undefined || p.sl !== undefined) {
       const next = { tp: p.tp ?? (withTpSl ? tp : ''), sl: p.sl ?? (withTpSl ? sl : '') }
       setTp(next.tp)

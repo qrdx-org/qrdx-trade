@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { Wordmark } from '@/components/chrome/Logo'
 import { WRAP } from '@/components/motion/text'
+import { docs } from '@/lib/links'
 import { PRIVACY_URL, TERMS_URL } from '@/lib/terms'
 import { cn } from '@/lib/utils'
 
@@ -28,7 +29,9 @@ const COLUMNS: { title: string; links: { label: string; href: string }[] }[] = [
   {
     title: 'Developers',
     links: [
-      { label: 'API reference', href: 'https://github.com/qrdx-org/qrdx-trade/blob/main/docs/API.md' },
+      { label: 'Documentation', href: docs.home },
+      { label: 'QRDX Script', href: docs.script },
+      { label: 'API reference', href: docs.api },
       { label: 'API, mainnet', href: '/api/v1' },
       { label: 'API, testnet', href: '/api/v1-test' },
       { label: 'Source', href: 'https://github.com/qrdx-org/qrdx-trade' },

@@ -3,6 +3,7 @@ import { INDICATORS, atr, bollinger, checkedParams, ema, heikinAshi, indicatorDe
 import { parse, ScriptError } from '@/lib/script/lang'
 import { run } from '@/lib/script/run'
 import { EXAMPLES } from '@/lib/script/examples'
+import { fromHash, toHash } from '@/lib/script/share'
 
 const bar = (t: number, o: number, h: number, l: number, c: number, v = 1): Bar => ({ t, o, h, l, c, v })
 const flat = (closes: number[]) => closes.map((c, i) => bar(i * 60, closes[i - 1] ?? c, Math.max(c, closes[i - 1] ?? c), Math.min(c, closes[i - 1] ?? c), c))
@@ -116,6 +117,24 @@ describe('the script language', () => {
   })
 })
 
+describe('a script in a link', () => {
+  it('comes back as it went, and only as text', async () => {
+    const s = { name: 'Crosses — “été”', source: EXAMPLES[0].source }
+    const hash = await toHash(s)
+    expect(hash).toMatch(/^#script=[\w-]+$/)
+    expect(hash.length).toBeLessThan(s.source.length)
+    expect(await fromHash(hash)).toEqual(s)
+    expect(await fromHash(`#tab=x&${hash.slice(1)}`)).toEqual(s)
+  })
+
+  it('refuses what is cut short, not a script, or unpacks past the limit', async () => {
+    const hash = await toHash({ name: 'a', source: 'plot(close)' })
+    for (const h of ['', '#', '#script=', '#script=%%%', hash.slice(0, -6), '#other=1']) expect(await fromHash(h)).toBeNull()
+    expect(await fromHash(await toHash({ name: 'a', source: '   ' }))).toBeNull()
+    expect(await fromHash(await toHash({ name: 'a', source: 'x'.repeat(2_000_000) }))).toBeNull()
+  })
+})
+
 describe('the backtest', () => {
   const b = [bar(0, 100, 101, 99, 100), bar(60, 102, 110, 101, 108), bar(120, 109, 112, 107, 111), bar(180, 112, 113, 90, 92), bar(240, 92, 95, 91, 94)]
 
@@ -148,6 +167,14 @@ describe('the backtest', () => {
     const s = run(src, b, { shorts: true }).report!.list[0]
     expect(s).toMatchObject({ side: 'short', entry: 102, exit: 92 })
     expect(s.pct).toBeCloseTo((1 - 92 / 102) * 100, 8)
+  })
+
+  it('says which way a close goes: a long is sold, a short is bought back', () => {
+    const last = (src: string, shorts: boolean) => run(src, b, { shorts }).signals.at(-1)
+    expect(last('if bar_index == 0\n  buy()\nif bar_index == 2\n  exit()', true)).toMatchObject({ side: 'close', closes: 'long' })
+    expect(last('if bar_index == 0\n  sell()\nif bar_index == 2\n  exit()', true)).toMatchObject({ side: 'close', closes: 'short' })
+    expect(last('if bar_index == 0\n  buy()\nif bar_index == 2\n  sell()', false)).toMatchObject({ side: 'close', closes: 'long' })
+    expect(last('if bar_index == 0\n  buy()\nif bar_index == 2\n  sell()', true)).toMatchObject({ side: 'sell' })
   })
 
   it('ignores the bar still forming', () => {

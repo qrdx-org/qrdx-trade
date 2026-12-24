@@ -205,6 +205,12 @@ both stop and target counts as the stop. A live signal is shown, can raise an al
 copied into the order form. **A script never places an order**: every order is sent from the form and
 signed in the wallet. Keep it that way.
 
+A script can be shared as a link: `#script=` on a market's page carries its text, compressed
+(`lib/script/share.ts`). Opening one puts it in the editor beside the reader's own scripts,
+for them to read first; it goes on the chart only when they switch it on. The docs' script playgrounds open their scripts
+here the same way, and the docs site keeps a copy of `lib/script` (its `pnpm script:sync`), so a change
+to the language needs that run too.
+
 ### Behaviour that follows from the chain
 
 - **A block every 250 ms** (one a slot; the chain spec's `SLOT_DURATION_MS`). A

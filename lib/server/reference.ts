@@ -252,24 +252,48 @@ export async function indexCandles(
   limit = 300
 ): Promise<{ candles: Candle[]; source: PriceSource } | null> {
   const ttl = interval === '1m' ? 20_000 : 60_000
-  return cached(`candles:${asset.slug}:${interval}:${limit}`, ttl, async () => {
-    const { coinbase, kraken } = asset.prices
-    if (coinbase) {
-      try {
-        return { candles: await coinbaseCandles(coinbase, interval, limit), source: 'coinbase' as const }
-      } catch (e) {
-        console.warn(`[candles] coinbase ${coinbase}: ${(e as Error).message}`)
-      }
+  const key = `candles:${asset.slug}:${interval}:${limit}`
+  // The sources turn calls away now and then, or answer with a few bars. Such an answer is held for
+  // seconds, not the minute a full one is, and the last full one is shown meanwhile, while it is recent.
+  const got = await cached(key, (s) => (s?.full ? ttl : s ? 15_000 : 3_000), () => loadIndexCandles(asset, interval, limit))
+  if (got?.full) {
+    lastCandles.delete(key)
+    lastCandles.set(key, { ...got, at: now() })
+    if (lastCandles.size > 200) lastCandles.delete(lastCandles.keys().next().value!)
+  }
+  const last = lastCandles.get(key)
+  const best = !got?.full && last && now() - last.at < 600 ? last : got
+  return best && { candles: best.candles, source: best.source }
+}
+
+type IndexSeries = { candles: Candle[]; source: PriceSource; full: boolean }
+const lastCandles = new Map<string, IndexSeries & { at: number }>()
+
+/** Coinbase's candles, or Kraken's when they are missing or cut short; the fuller of the two. */
+async function loadIndexCandles(asset: VerifiedAsset, interval: Interval, limit: number): Promise<IndexSeries | null> {
+  const { coinbase, kraken } = asset.prices
+  // 4h is built from at most 300 hours.
+  const want = Math.min(limit, interval === '4h' ? 75 : 300) * 0.8
+  let best: IndexSeries | null = null
+  const offer = (candles: Candle[], source: PriceSource) => {
+    if (candles.length > (best?.candles.length ?? 0)) best = { candles, source, full: candles.length >= want }
+    return !!best?.full
+  }
+  if (coinbase) {
+    try {
+      if (offer(await coinbaseCandles(coinbase, interval, limit), 'coinbase')) return best
+    } catch (e) {
+      console.warn(`[candles] coinbase ${coinbase}: ${(e as Error).message}`)
     }
-    if (kraken) {
-      try {
-        return { candles: await krakenCandles(kraken, interval, limit), source: 'kraken' as const }
-      } catch (e) {
-        console.warn(`[candles] kraken ${kraken}: ${(e as Error).message}`)
-      }
+  }
+  if (kraken) {
+    try {
+      offer(await krakenCandles(kraken, interval, limit), 'kraken')
+    } catch (e) {
+      console.warn(`[candles] kraken ${kraken}: ${(e as Error).message}`)
     }
-    return null
-  })
+  }
+  return best
 }
 
 /**

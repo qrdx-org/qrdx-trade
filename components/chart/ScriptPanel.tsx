@@ -1,12 +1,15 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, BookOpen, FileCode2, Plus, Search, Trash2, TriangleAlert } from 'lucide-react'
+import { AlertCircle, ArrowUpRight, BookOpen, FileCode2, Plus, Search, Share2, Trash2, TriangleAlert } from 'lucide-react'
 import { iconButton, LineTabs, Menu, Shimmer, Slider, Switch, Tip } from '@/components/motion'
 import { price as fmtPrice } from '@/lib/format'
 import { EXAMPLES } from '@/lib/script/examples'
 import { highlight, type Token } from '@/lib/script/highlight'
 import { FUNCTIONS, VARIABLES, type Report, type RunResult } from '@/lib/script/run'
+import { toHash } from '@/lib/script/share'
+import { docs } from '@/lib/links'
+import { toast } from '@/components/notify/toast'
 import { cn } from '@/lib/utils'
 import { useScripts } from './ScriptContext'
 
@@ -41,6 +44,22 @@ export function ScriptPanel() {
           />
           {s.isExample && <span className="hidden shrink-0 text-[11px] text-muted-foreground sm:inline">Example. Editing makes a copy.</span>}
           <Reference />
+          <Tip text="Copy a link that opens this script">
+            <button
+              type="button"
+              aria-label="Copy a link to this script"
+              onClick={async () => {
+                const url = `${location.origin}${location.pathname}${await toHash(s.current)}`
+                await navigator.clipboard.writeText(url).then(
+                  () => toast({ title: 'Link copied', body: 'It holds the script itself. Whoever opens it sees the code before anything runs on their chart.', ttl: 6_000 }),
+                  () => toast({ title: 'The browser did not allow copying', ttl: 5_000 })
+                )
+              }}
+              className={iconButton()}
+            >
+              <Share2 />
+            </button>
+          </Tip>
           {!s.isExample && (
             <Tip text="Delete this script">
               <button type="button" aria-label="Delete this script" onClick={() => s.remove(s.current.id)} className={cn(iconButton(), 'hover:text-ask')}>
@@ -457,10 +476,13 @@ function Reference() {
               <section key={g} className="mb-3">
                 <p className="mb-1 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">{g}</p>
                 {list.map((f) => (
-                  <p key={f.name} className="py-1 leading-snug">
-                    <code className="font-mono text-[11px] text-foreground">{f.sig}</code>
+                  <a key={f.name} href={docs.scriptFunction(f.name)} target="_blank" rel="noopener noreferrer" title="Open in the docs, drawn on a chart" className="group -mx-1.5 block rounded-md px-1.5 py-1 leading-snug transition-colors hover:bg-foreground/[0.06]">
+                    <code className="flex items-center justify-between font-mono text-[11px] text-foreground">
+                      {f.sig}
+                      <ArrowUpRight className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+                    </code>
                     <span className="block text-muted-foreground">{f.about}</span>
-                  </p>
+                  </a>
                 ))}
               </section>
             )
@@ -480,6 +502,10 @@ function Reference() {
           </section>
         )}
       </div>
+      <a href={docs.script} target="_blank" rel="noopener noreferrer" className="group flex items-center justify-between border-t px-3 py-2.5 text-xs font-medium transition-colors hover:bg-foreground/[0.05]">
+        The guide to QRDX Script
+        <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground transition-transform duration-500 ease-out-expo group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+      </a>
     </Menu>
   )
 }

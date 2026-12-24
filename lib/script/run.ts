@@ -31,6 +31,8 @@ export interface Signal {
   price: number
   stop: number | null
   target: number | null
+  /** What a `close` closes: a long is sold, a short is bought back. */
+  closes?: 'long' | 'short'
 }
 
 export interface Mark {
@@ -630,7 +632,7 @@ function execute(program: Stmt[], bars: Bar[], opts: RunOptions, out: RunResult)
           return false
         }
         pending = { side, label, stop, target }
-        out.signals.push({ t: bar.t, bar: i, side: side === 0 || (side < 0 && !opts.shorts) ? 'close' : fn === 'buy' ? 'buy' : 'sell', label, price: bar.c, stop, target })
+        out.signals.push({ t: bar.t, bar: i, side: side === 0 || (side < 0 && !opts.shorts) ? 'close' : fn === 'buy' ? 'buy' : 'sell', label, price: bar.c, stop, target, ...(side === 0 || (side < 0 && !opts.shorts) ? { closes: now < 0 ? 'short' : 'long' } : {}) })
         return true
       }
       case 'protect': {

@@ -170,8 +170,8 @@
 /* Frosted overlays (the wallet gate over the order form). */
 .glass {
   background: hsl(var(--card) / 0.55);
-  backdrop-filter: blur(10px) saturate(140%);
   -webkit-backdrop-filter: blur(10px) saturate(140%);
+  backdrop-filter: blur(10px) saturate(140%);
 }
 
 /* Dark mode: a faint light from the top of a hero section. */
@@ -360,8 +360,8 @@ input[type="number"] {
 /* Frosted chrome, as the main site's bar and menus. */
 .frost {
   background: hsl(var(--background) / 0.72);
-  backdrop-filter: blur(20px) saturate(150%);
   -webkit-backdrop-filter: blur(20px) saturate(150%);
+  backdrop-filter: blur(20px) saturate(150%);
 }
 .menu {
   border: 1px solid hsl(var(--foreground) / 0.1);
